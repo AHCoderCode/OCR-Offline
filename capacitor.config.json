@@ -1,0 +1,6 @@
+{
+  "appId": "com.ahcoder.ocr.offline",
+  "appName": "OCR Offline",
+  "webDir": "dist",
+  "bundledWebRuntime": false
+}

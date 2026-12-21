@@ -1,0 +1,8 @@
+fast-alpr[onnx]==0.4.0
+rapidocr[rtl]==3.10.1
+onnxruntime>=1.20,<2
+fastapi>=0.115,<1.0
+uvicorn[standard]>=0.34,<1.0
+python-multipart>=0.0.20,<1.0
+pillow>=11,<13
+opencv-python-headless>=4.10,<5
