@@ -11,15 +11,11 @@ const canvas = $('previewCanvas');
 const previewStage = $('previewStage');
 const plateResults = $('plateResults');
 
-const MAX_UPLOAD_BYTES = 4 * 1024 * 1024;
-const ALLOWED_TYPES = new Set([
-  'image/jpeg',
-  'image/png',
-  'image/webp'
-]);
+const MAX_UPLOAD_BYTES = 30 * 1024 * 1024;
 
 let selectedFile = null;
 let previewUrl = null;
+let previewImage = null;
 let isProcessing = false;
 let isWarming = false;
 let modelsReady = false;
@@ -77,6 +73,7 @@ function clearResults() {
 }
 function releasePreview() {
   previewVersion += 1;
+  previewImage = null;
 
   if (previewUrl) {
     URL.revokeObjectURL(previewUrl);
@@ -118,62 +115,56 @@ function formatSize(bytes) {
   return (bytes / 1024).toFixed(1) + ' KB';
 }
 
-function drawPreview(plates = []) {
-  if (!previewUrl) return;
+async function drawPreview(plates = []) {
+  if (!selectedFile) return;
 
   const version = previewVersion;
-  const image = new Image();
-
-  image.onload = () => {
+  try {
+    if (!previewImage) {
+      const { decodeImageFile } = await import('./anpr/browser-engine.js');
+      previewImage = await decodeImageFile(selectedFile);
+    }
     if (version !== previewVersion) return;
 
-    canvas.width = image.naturalWidth;
-    canvas.height = image.naturalHeight;
-
+    canvas.width = previewImage.width;
+    canvas.height = previewImage.height;
     const context = canvas.getContext('2d');
-    context.drawImage(image, 0, 0);
+    context.drawImage(previewImage, 0, 0);
 
-    context.lineWidth = Math.max(3, Math.round(image.naturalWidth / 650));
-    context.font = 'bold ' + Math.max(18, Math.round(image.naturalWidth / 55)) + 'px Arial';
+    context.lineWidth = Math.max(3, Math.round(previewImage.width / 650));
+    context.font = 'bold ' + Math.max(18, Math.round(previewImage.width / 55)) + 'px Arial';
 
-    for (const plate of plates) {
+    for (let index = 0; index < plates.length; index += 1) {
+      const plate = plates[index];
       if (!plate.box) continue;
 
       const x1 = Number(plate.box.x1);
       const y1 = Number(plate.box.y1);
       const x2 = Number(plate.box.x2);
       const y2 = Number(plate.box.y2);
-
       if (![x1, y1, x2, y2].every(Number.isFinite)) continue;
 
-      context.strokeStyle = '#a99aff';
+      context.strokeStyle = '#d9e2f1';
       context.strokeRect(x1, y1, x2 - x1, y2 - y1);
 
-      const label = plate.text || 'UNREADABLE';
+      const label = 'PLATE ' + (index + 1) + ' · ' + (plate.text || 'UNREADABLE');
       const labelWidth = context.measureText(label).width + 18;
-      const labelHeight = Math.max(28, Math.round(image.naturalWidth / 35));
+      const labelHeight = Math.max(28, Math.round(previewImage.width / 35));
       const labelY = Math.max(labelHeight, y1);
-
-      context.fillStyle = '#7664dc';
+      context.fillStyle = '#283448';
       context.fillRect(x1, labelY - labelHeight, labelWidth, labelHeight);
       context.fillStyle = '#ffffff';
       context.fillText(label, x1 + 9, labelY - Math.round(labelHeight * 0.27));
     }
 
-    $('imageDimensions').textContent =
-      image.naturalWidth + ' × ' + image.naturalHeight;
+    $('imageDimensions').textContent = previewImage.width + ' × ' + previewImage.height;
     previewStage.classList.remove('hidden');
-  };
-
-  image.onerror = () => {
+  } catch (error) {
     if (version === previewVersion) {
-      showStatus('The browser could not preview this image.', 'error');
+      showStatus(error.message || 'This image could not be previewed on this device.', 'error');
     }
-  };
-
-  image.src = previewUrl;
+  }
 }
-
 async function persistCurrentState() {
   if (!selectedFile) return;
   try {
@@ -250,13 +241,8 @@ async function startModelWarmup() {
 function handleFile(file) {
   if (!file || isProcessing) return;
 
-  if (!ALLOWED_TYPES.has(file.type)) {
-    showStatus('Please choose a JPG, PNG or WebP image.', 'error');
-    return;
-  }
-
   if (file.size > MAX_UPLOAD_BYTES) {
-    showStatus('This image is larger than 4 MB. Choose a smaller image.', 'error');
+    showStatus('This image is larger than 30 MB. Choose a smaller image.', 'error');
     return;
   }
 
@@ -290,13 +276,21 @@ function accuracyPercent(plate) {
   return Math.round(Math.min(...scores) * 100);
 }
 
-function createPlateCard(plate) {
+function createPlateCard(plate, index) {
   const card = document.createElement('article');
   card.className = 'plate-card';
+
+  const identity = document.createElement('div');
+  identity.className = 'plate-identity';
+
+  const ordinal = document.createElement('span');
+  ordinal.className = 'plate-ordinal';
+  ordinal.textContent = 'PLATE ' + String(index + 1).padStart(2, '0');
 
   const text = document.createElement('div');
   text.className = 'plate-number';
   text.textContent = plate.text || '—';
+  identity.append(ordinal, text);
 
   const accuracy = accuracyPercent(plate);
   const ring = document.createElement('div');
@@ -316,7 +310,7 @@ function createPlateCard(plate) {
 
   inner.append(value, label);
   ring.append(inner);
-  card.append(text, ring);
+  card.append(identity, ring);
   return card;
 }
 
@@ -336,8 +330,8 @@ function renderResults(data) {
   }
 
   $('emptyState').classList.add('hidden');
-  lastResults.forEach((plate) => {
-    plateResults.appendChild(createPlateCard(plate));
+  lastResults.forEach((plate, index) => {
+    plateResults.appendChild(createPlateCard(plate, index));
   });
 
   $('copyBtn').disabled = !lastResults.some((plate) => plate.text);
@@ -385,7 +379,8 @@ function resultText() {
     .filter((plate) => plate.text)
     .map((plate) => {
       const accuracy = accuracyPercent(plate);
-      return plate.text + (accuracy === null ? '' : ' ' + accuracy + '%');
+      const index = lastResults.indexOf(plate) + 1;
+      return 'Plate ' + index + ': ' + plate.text + (accuracy === null ? '' : ' — ' + accuracy + '%');
     })
     .join('\n');
 }
