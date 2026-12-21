@@ -694,13 +694,3 @@ export async function runBrowserAnpr(file, onStatus = () => {}) {
     plates
   };
 }
-
-
-  if (!(file instanceof File)) throw new Error('Choose an image first.');
-  if (!Array.isArray(plates) || plates.length === 0) return plates || [];
-  const image = await fileToCanvas(file);
-  for (const plate of plates) {
-    await addLabelHints(plate, image, onStatus);
-  }
-  return plates;
-}
