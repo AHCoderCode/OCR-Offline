@@ -46,7 +46,8 @@ function showStatus(message, type = '') {
 }
 
 function setResultSummary(message) {
-  $('resultSummary').textContent = message;
+  const summary = $('resultSummary');
+  if (summary) summary.textContent = message;
 }
 
 function setBusy(busy) {
@@ -68,15 +69,12 @@ function clearResults() {
   lastResults = [];
   plateResults.replaceChildren();
   $('emptyState').classList.remove('hidden');
-  $('emptyState').querySelector('strong').textContent = 'No recognition yet';
-  $('emptyState').querySelector('span').textContent =
-    'Choose a vehicle image, then run plate detection.';
-  $('resultCount').textContent = '0 plates';
-  setResultSummary('Waiting for an image');
+  $('emptyState').querySelector('strong').textContent = 'Ready to scan';
+  const emptyCaption = $('emptyState').querySelector('span');
+  if (emptyCaption) emptyCaption.textContent = '';
+  setResultSummary('');
   $('copyBtn').disabled = true;
-  $('downloadBtn').disabled = true;
 }
-
 function releasePreview() {
   previewVersion += 1;
 
@@ -284,126 +282,41 @@ function handleFile(file) {
   startModelWarmup();
 }
 
-function confidenceLabel(value) {
-  if (typeof value !== 'number' || !Number.isFinite(value)) {
-    return 'Not available';
-  }
-
-  return Math.round(Math.max(0, Math.min(1, value)) * 100) + '% model score';
+function accuracyPercent(plate) {
+  const scores = [plate.detection_score, plate.character_score]
+    .filter((value) => typeof value === 'number' && Number.isFinite(value))
+    .map((value) => Math.max(0, Math.min(1, value)));
+  if (!scores.length) return null;
+  return Math.round(Math.min(...scores) * 100);
 }
 
-function createScore(label, value) {
-  const wrapper = document.createElement('div');
-  wrapper.className = 'score-item';
-
-  const name = document.createElement('span');
-  name.className = 'score-label';
-  name.textContent = label;
-
-  const score = document.createElement('strong');
-  score.className = 'score-value';
-  score.textContent = confidenceLabel(value);
-
-  wrapper.append(name, score);
-  return wrapper;
-}
-
-function createPlateCard(plate, index) {
+function createPlateCard(plate) {
   const card = document.createElement('article');
   card.className = 'plate-card';
 
-  const top = document.createElement('div');
-  top.className = 'plate-card-top';
-
-  const number = document.createElement('span');
-  number.className = 'plate-index';
-  number.textContent = 'PLATE ' + String(index + 1).padStart(2, '0');
-
-  const review = document.createElement('span');
-  review.className = 'review-pill';
-  review.textContent = 'Verify visually';
-
-  top.append(number, review);
-
   const text = document.createElement('div');
   text.className = 'plate-number';
-  text.textContent = plate.text || 'Characters unreadable';
+  text.textContent = plate.text || '—';
 
-  const scores = document.createElement('div');
-  scores.className = 'score-grid';
-  scores.append(
-    createScore('Plate detection', plate.detection_score),
-    createScore('Character recognition', plate.character_score)
-  );
+  const accuracy = accuracyPercent(plate);
+  const ring = document.createElement('div');
+  ring.className = 'accuracy-ring';
+  ring.style.setProperty('--progress', (accuracy ?? 0) + '%');
 
-  const country = document.createElement('div');
-  country.className = 'plate-location';
+  const inner = document.createElement('div');
+  inner.className = 'accuracy-inner';
 
-  if (plate.country_hint) {
-    country.textContent = 'Visible country: ' + plate.country_hint +
-      (plate.country_text ? ' · Label: ' + plate.country_text : '') +
-      (typeof plate.country_score === 'number'
-        ? ' · ' + confidenceLabel(plate.country_score)
-        : '');
-  } else {
-    country.textContent = 'Visible country: not read from plate text';
-  }
+  const value = document.createElement('strong');
+  value.className = 'accuracy-value';
+  value.textContent = accuracy === null ? '—' : accuracy + '%';
 
-  const region = document.createElement('div');
-  region.className = 'plate-location';
-  if (plate.region_hint) {
-    region.textContent = 'Visible region: ' + plate.region_hint +
-      (plate.city_hint ? ' · ' + plate.city_hint : '') +
-      (typeof plate.region_score === 'number'
-        ? ' · ' + confidenceLabel(plate.region_score)
-        : '');
-  } else {
-    region.textContent = 'Visible region: not read from plate text';
-  }
+  const label = document.createElement('span');
+  label.className = 'accuracy-label';
+  label.textContent = 'ACCURACY';
 
-  const visibleText = document.createElement('div');
-  visibleText.className = 'plate-location';
-  const visibleLines = Array.isArray(plate.visible_texts)
-    ? plate.visible_texts
-        .map((item) => String(item.text || '').trim())
-        .filter(Boolean)
-    : [];
-  visibleText.textContent = visibleLines.length
-    ? 'Visible text near plate: ' + visibleLines.join(' · ')
-    : plate.label_ocr_error
-      ? 'Nearby text OCR error: ' + plate.label_ocr_error
-      : 'Visible text near plate: not read';
-
-  const location = document.createElement('div');
-  location.className = 'plate-location';
-
-  if (plate.box) {
-    location.textContent =
-      'Image area: x ' + plate.box.x1 + '–' + plate.box.x2 +
-      ', y ' + plate.box.y1 + '–' + plate.box.y2;
-  } else {
-    location.textContent = 'Image location unavailable';
-  }
-
-  const alternatives = Array.isArray(plate.alternative_texts)
-    ? plate.alternative_texts.filter((value) => value && value !== plate.text)
-    : [];
-
-  if (alternatives.length > 0) {
-    const alternativeLine = document.createElement('div');
-    alternativeLine.className = 'plate-alternatives';
-
-    const alternativeLabel = document.createElement('span');
-    alternativeLabel.textContent = 'Other model readings: ';
-
-    const alternativeValues = document.createElement('strong');
-    alternativeValues.textContent = alternatives.join(' · ');
-
-    alternativeLine.append(alternativeLabel, alternativeValues);
-    card.append(top, text, scores, country, region, visibleText, alternativeLine, location);
-  } else {
-    card.append(top, text, scores, country, region, visibleText, location);
-  }
+  inner.append(value, label);
+  ring.append(inner);
+  card.append(text, ring);
   return card;
 }
 
@@ -411,36 +324,24 @@ function renderResults(data) {
   lastResults = Array.isArray(data.plates) ? data.plates : [];
   plateResults.replaceChildren();
 
-  const count = lastResults.length;
-  $('resultCount').textContent = count + (count === 1 ? ' plate' : ' plates');
-
-  if (count === 0) {
+  if (lastResults.length === 0) {
     $('emptyState').classList.remove('hidden');
     $('emptyState').querySelector('strong').textContent = 'No plate detected';
-    $('emptyState').querySelector('span').textContent =
-      'Try a sharper, closer image with the plate fully visible.';
-    setResultSummary('No plate region found');
-    showStatus('No number plate was detected in this image.', 'error');
+    setResultSummary('');
+    showStatus('No plate found.', 'error');
+    $('copyBtn').disabled = true;
     drawPreview([]);
     persistCurrentState();
     return;
   }
 
   $('emptyState').classList.add('hidden');
-  setResultSummary(count + (count === 1 ? ' possible plate found' : ' possible plates found'));
-
-  lastResults.forEach((plate, index) => {
-    plateResults.appendChild(createPlateCard(plate, index));
+  lastResults.forEach((plate) => {
+    plateResults.appendChild(createPlateCard(plate));
   });
 
   $('copyBtn').disabled = !lastResults.some((plate) => plate.text);
-  $('downloadBtn').disabled = lastResults.length === 0;
-
-  showStatus(
-    'Recognition finished. Check every character against the highlighted image.',
-    'success'
-  );
-
+  showStatus('Scan complete.', 'success');
   drawPreview(lastResults);
   persistCurrentState();
 }
@@ -456,8 +357,7 @@ async function recognizePlate() {
   const runToken = ++activeRunToken;
   clearResults();
   setBusy(true);
-  setResultSummary('Analyzing vehicle image…');
-  showStatus('Detecting and reading the number plate…');
+  showStatus('Scanning…');
 
   try {
     const { runBrowserAnpr } = await import('./anpr/browser-engine.js');
@@ -469,92 +369,37 @@ async function recognizePlate() {
 
     if (runToken !== activeRunToken) return;
     renderResults(result);
-
-    if (lastResults.length > 0) {
-      showToast('Plate recognition complete. Nearby text is being checked separately.');
-
-      import('./anpr/browser-engine.js')
-        .then(({ enrichBrowserAnprLabels }) => enrichBrowserAnprLabels(
-          fileForRun,
-          result.plates,
-          (message) => {
-            if (runToken === activeRunToken) {
-              showStatus('Nearby text: ' + message);
-            }
-          }
-        ))
-        .then((plates) => {
-          if (runToken !== activeRunToken) return;
-          renderResults({ plates });
-          showStatus('Plate and nearby-text recognition finished. Verify the readings visually.', 'success');
-        })
-        .catch((error) => {
-          if (runToken !== activeRunToken) return;
-          console.warn('Nearby-text recognition unavailable:', error);
-          showStatus('The plate was read. Nearby text could not be completed: ' +
-            (error.message || 'recognition unavailable.'), 'error');
-        });
-    }
+    if (lastResults.length > 0) showToast('Scan complete');
   } catch (error) {
     if (runToken !== activeRunToken) return;
     console.error('Number-plate recognition error:', error);
-    setResultSummary('Recognition unavailable');
-    showStatus(error.message || 'The recognition request failed.', 'error');
-    showToast('Could not recognize this image.');
+    showStatus(error.message || 'Scan failed.', 'error');
+    showToast('Scan failed');
   } finally {
     if (runToken === activeRunToken) setBusy(false);
   }
 }
 
 function resultText() {
-  return lastResults.map((plate, index) => {
-    const text = plate.text || 'Unreadable';
-    return 'Plate ' + (index + 1) +
-      ': ' + text +
-      '\nDetection score: ' + confidenceLabel(plate.detection_score) +
-      '\nCharacter score: ' + confidenceLabel(plate.character_score) +
-      '\nCountry: ' + (plate.country_hint || 'Not read from visible plate text') +
-      (plate.country_text ? ' (' + plate.country_text + ')' : '') +
-      '\nRegion: ' + (plate.region_hint || 'Not read from visible plate text') +
-      (plate.city_hint ? ' (' + plate.city_hint + ')' : '') +
-      '\nVisible text near plate: ' +
-      (Array.isArray(plate.visible_texts)
-        ? plate.visible_texts.map((item) => item.text).filter(Boolean).join(' · ')
-        : 'Not read') +
-      '\nHuman verification required';
-  }).join('\n\n');
+  return lastResults
+    .filter((plate) => plate.text)
+    .map((plate) => {
+      const accuracy = accuracyPercent(plate);
+      return plate.text + (accuracy === null ? '' : ' ' + accuracy + '%');
+    })
+    .join('\n');
 }
 
 async function copyResults() {
   const text = resultText();
-
   if (!text.trim()) return;
 
   try {
     await navigator.clipboard.writeText(text);
-    showToast('Recognition results copied.');
+    showToast('Copied');
   } catch {
-    showToast('Clipboard access is unavailable in this browser.');
+    showToast('Copy unavailable');
   }
-}
-
-function downloadResults() {
-  const text = resultText();
-
-  if (!text.trim()) return;
-
-  const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-
-  link.href = url;
-  link.download = 'number-plate-recognition.txt';
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-
-  URL.revokeObjectURL(url);
-  showToast('Results downloaded.');
 }
 
 dropZone.addEventListener('click', () => {
@@ -597,7 +442,6 @@ $('removeBtn').addEventListener('click', () => {
 
 scanBtn.addEventListener('click', recognizePlate);
 $('copyBtn').addEventListener('click', copyResults);
-$('downloadBtn').addEventListener('click', downloadResults);
 
 restoreSavedSession();
 startModelWarmup();
