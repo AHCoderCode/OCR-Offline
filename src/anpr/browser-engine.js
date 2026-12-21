@@ -1,4 +1,7 @@
 import * as ort from 'onnxruntime-web';
+import { Capacitor, registerPlugin } from '@capacitor/core';
+
+const NativeImageDecoder = registerPlugin('NativeImageDecoder');
 import { parse as parseYaml } from 'yaml';
 
 const BASE_URL = import.meta.env.BASE_URL || './';
@@ -314,48 +317,91 @@ function canvasOf(width, height) {
   return canvas;
 }
 
-async function fileToCanvas(file) {
-  let source = null;
-  let objectUrl = null;
+function readFileAsBase64(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const value = String(reader.result || '');
+      const comma = value.indexOf(',');
+      if (comma < 0) return reject(new Error('The selected image could not be read.'));
+      resolve(value.slice(comma + 1));
+    };
+    reader.onerror = () => reject(reader.error || new Error('The selected image could not be read.'));
+    reader.readAsDataURL(file);
+  });
+}
 
+async function loadImageSource(blob) {
   if (typeof createImageBitmap === 'function') {
     try {
-      source = await createImageBitmap(file);
+      return await createImageBitmap(blob);
+    } catch {
+    }
+  }
+
+  const objectUrl = URL.createObjectURL(blob);
+  try {
+    return await new Promise((resolve, reject) => {
+      const image = new Image();
+      image.onload = () => resolve(image);
+      image.onerror = () => reject(new Error('No available image decoder could open this file.'));
+      image.src = objectUrl;
+    });
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+}
+
+async function fileToCanvas(file) {
+  let source = null;
+
+  if (Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android') {
+    try {
+      const decoded = await NativeImageDecoder.decode({
+        base64: await readFileAsBase64(file)
+      });
+      if (decoded?.base64) {
+        const binary = atob(decoded.base64);
+        const bytes = new Uint8Array(binary.length);
+        for (let index = 0; index < binary.length; index += 1) {
+          bytes[index] = binary.charCodeAt(index);
+        }
+        source = await loadImageSource(new Blob([bytes], { type: 'image/jpeg' }));
+      }
     } catch (error) {
-      console.warn('Native image bitmap decoding failed; trying the WebView image decoder.', error);
+      console.warn('Android native image decoding failed; trying WebView decoders.', error);
     }
   }
 
   if (!source) {
-    objectUrl = URL.createObjectURL(file);
-    source = await new Promise((resolve, reject) => {
-      const image = new Image();
-      image.onload = () => resolve(image);
-      image.onerror = () => reject(new Error(
-        'Android could not decode this image. Please choose a standard JPG or PNG photo from your gallery.'
-      ));
-      image.src = objectUrl;
-    });
+    try {
+      source = await loadImageSource(file);
+    } catch (error) {
+      throw new Error(
+        'This file could not be decoded as an image on this device. Try a supported photo format such as JPG, PNG, GIF, BMP, WebP or HEIC.'
+      );
+    }
   }
 
   try {
     const width = source.width || source.naturalWidth;
     const height = source.height || source.naturalHeight;
     if (!width || !height) {
-      throw new Error('The selected image has invalid dimensions. Please choose another JPG or PNG photo.');
+      throw new Error('The selected image has invalid dimensions.');
     }
 
     const canvas = canvasOf(width, height);
     const context = canvas.getContext('2d', { willReadFrequently: true });
-    if (!context) {
-      throw new Error('Android could not prepare the image for recognition.');
-    }
+    if (!context) throw new Error('The image could not be prepared for recognition.');
     context.drawImage(source, 0, 0, width, height);
     return canvas;
   } finally {
     if (typeof source.close === 'function') source.close();
-    if (objectUrl) URL.revokeObjectURL(objectUrl);
   }
+}
+
+export async function decodeImageFile(file) {
+  return fileToCanvas(file);
 }
 
 function pixelsOf(canvas) {
@@ -373,9 +419,20 @@ function resizeCanvas(source, width, height) {
 }
 
 function enhancedCanvas(source) {
+  const pixels = pixelsOf(source).data;
+  let brightness = 0;
+  let samples = 0;
+  const step = Math.max(4, Math.floor(pixels.length / 4000 / 4) * 4);
+  for (let index = 0; index < pixels.length; index += step) {
+    brightness += pixels[index] * 0.299 + pixels[index + 1] * 0.587 + pixels[index + 2] * 0.114;
+    samples += 1;
+  }
+  const mean = samples ? brightness / samples : 128;
+  const lift = mean < 68 ? 1.55 : mean < 95 ? 1.35 : mean > 190 ? 0.96 : 1.12;
+  const contrast = mean < 85 ? 1.38 : 1.22;
   const canvas = canvasOf(source.width, source.height);
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
-  ctx.filter = 'contrast(1.22) saturate(1.08)';
+  ctx.filter = 'brightness(' + lift + ') contrast(' + contrast + ') saturate(0.92)';
   ctx.drawImage(source, 0, 0);
   ctx.filter = 'none';
   return canvas;
@@ -411,8 +468,7 @@ function makePlateDetectorInput(image) {
   };
 }
 
-async function detectPlates(image, onStatus) {
-  onStatus?.('Loading the vehicle plate detector…');
+async function detectPlatesSingle(image, onStatus, threshold = 0.42) {
   const session = await getSession(URLS.detector, 'Plate detector', onStatus);
   const prepared = makePlateDetectorInput(image);
   const outputMap = await session.run({
@@ -425,7 +481,7 @@ async function detectPlates(image, onStatus) {
   for (let i = 0; i + 6 < values.length; i += 7) {
     if (output.dims.length === 3 && output.dims[0] > 1 && Number(values[i]) !== 0) continue;
     const score = Number(values[i + 6]);
-    if (!Number.isFinite(score) || score < 0.55) continue;
+    if (!Number.isFinite(score) || score < threshold) continue;
 
     const box = {
       x1: Math.max(0, Math.round((values[i + 1] - prepared.padX) / prepared.ratio)),
@@ -437,27 +493,64 @@ async function detectPlates(image, onStatus) {
       plates.push({ box, detection_score: score });
     }
   }
-  const ordered = plates.sort((a, b) => a.box.y1 - b.box.y1 || a.box.x1 - b.box.x1);
-  return ordered.filter((candidate) => {
-    const candidateArea = Math.max(1,
-      (candidate.box.x2 - candidate.box.x1) * (candidate.box.y2 - candidate.box.y1)
-    );
-    return !ordered.some((other) => {
-      if (other === candidate) return false;
-      const otherArea = Math.max(1,
-        (other.box.x2 - other.box.x1) * (other.box.y2 - other.box.y1)
-      );
-      if (otherArea <= candidateArea * 2.5 || candidateArea / otherArea > 0.25) {
-        return false;
+  return plates;
+}
+
+function suppressDuplicateDetections(candidates) {
+  const accepted = [];
+  const byScore = [...candidates].sort((a, b) => b.detection_score - a.detection_score);
+  for (const candidate of byScore) {
+    if (accepted.some((other) => iou(other.box, candidate.box) >= 0.5)) continue;
+    accepted.push(candidate);
+  }
+  return accepted.sort((a, b) => a.box.y1 - b.box.y1 || a.box.x1 - b.box.x1);
+}
+
+async function detectPlates(image, onStatus) {
+  onStatus?.('Scanning the full image…');
+  const full = await detectPlatesSingle(image, onStatus, 0.42);
+  const megapixels = (image.width * image.height) / 1_000_000;
+
+  if (megapixels < 1.5 || (full.length >= 3 && full.every((item) => item.detection_score >= 0.72))) {
+    return suppressDuplicateDetections(full);
+  }
+
+  onStatus?.('Checking overlapping high-detail image regions…');
+  const tileWidth = Math.max(1, Math.ceil(image.width * 0.62));
+  const tileHeight = Math.max(1, Math.ceil(image.height * 0.62));
+  const lefts = [...new Set([0, Math.max(0, image.width - tileWidth)])];
+  const tops = [...new Set([0, Math.max(0, image.height - tileHeight)])];
+  const combined = [...full];
+
+  if (lefts.length * tops.length > 1) {
+    for (const top of tops) {
+      for (const left of lefts) {
+        const box = {
+          x1: left,
+          y1: top,
+          x2: Math.min(image.width, left + tileWidth),
+          y2: Math.min(image.height, top + tileHeight)
+        };
+        if (box.x2 - box.x1 === image.width && box.y2 - box.y1 === image.height) continue;
+        const tile = cropCanvas(image, box);
+        if (!tile) continue;
+        const regional = await detectPlatesSingle(tile, onStatus, 0.34);
+        for (const item of regional) {
+          combined.push({
+            ...item,
+            box: {
+              x1: item.box.x1 + left,
+              y1: item.box.y1 + top,
+              x2: item.box.x2 + left,
+              y2: item.box.y2 + top
+            }
+          });
+        }
       }
-      const ix1 = Math.max(candidate.box.x1, other.box.x1);
-      const iy1 = Math.max(candidate.box.y1, other.box.y1);
-      const ix2 = Math.min(candidate.box.x2, other.box.x2);
-      const iy2 = Math.min(candidate.box.y2, other.box.y2);
-      const intersection = Math.max(0, ix2 - ix1) * Math.max(0, iy2 - iy1);
-      return intersection / candidateArea >= 0.72;
-    });
-  });
+    }
+  }
+
+  return suppressDuplicateDetections(combined);
 }
 
 function cropCanvas(source, box) {
@@ -634,13 +727,32 @@ function mergePasses(first, second) {
   return merged.sort((a, b) => a.box.y1 - b.box.y1 || a.box.x1 - b.box.x1);
 }
 
+async function readPlateRobust(crop, config, onStatus) {
+  let best = await readPlate(crop, config, onStatus);
+  if (Number.isFinite(best.character_score) && best.character_score >= 0.82) return best;
+
+  const variants = [
+    enhancedCanvas(crop),
+    deskewLabelCrop(crop, -4),
+    deskewLabelCrop(crop, 4)
+  ];
+  for (const variant of variants) {
+    const candidate = await readPlate(variant, config, onStatus);
+    if ((candidate.character_score || 0) > (best.character_score || 0)) best = candidate;
+    if (best.character_score >= 0.92) break;
+  }
+  return best;
+}
+
 async function runRecognitionPass(image, config, onStatus) {
   const detections = await detectPlates(image, onStatus);
   const results = [];
-  for (const detection of detections) {
+  for (let index = 0; index < detections.length; index += 1) {
+    const detection = detections[index];
+    onStatus?.('Reading detected plate ' + (index + 1) + ' of ' + detections.length + '…');
     const crop = cropCanvas(image, detection.box);
     if (!crop) continue;
-    const text = await readPlate(crop, config, onStatus);
+    const text = await readPlateRobust(crop, config, onStatus);
     results.push({
       text: text.text,
       detection_score: detection.detection_score,
@@ -664,15 +776,12 @@ export async function preloadBrowserAnpr(onStatus = () => {}) {
   return true;
 }
 export async function runBrowserAnpr(file, onStatus = () => {}) {
-  if (!(file instanceof File)) throw new Error('Choose an image first.');
-  if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
-    throw new Error('Please choose a JPG, PNG or WebP image.');
-  }
-  if (file.size > 4 * 1024 * 1024) {
-    throw new Error('This image is larger than 4 MB. Choose a smaller image.');
+  if (!(file instanceof File)) throw new Error('Choose an image file first.');
+  if (file.size > 30 * 1024 * 1024) {
+    throw new Error('This image is larger than the 30 MB file-size limit.');
   }
 
-  onStatus('Preparing the image in this browser…');
+  onStatus('Decoding the selected image…');
   const image = await fileToCanvas(file);
   if (image.width * image.height > 30_000_000) {
     throw new Error('This image is larger than the supported 30-megapixel limit.');
@@ -682,14 +791,14 @@ export async function runBrowserAnpr(file, onStatus = () => {}) {
   const config = await loadPlateConfig(onStatus);
   let plates = await runRecognitionPass(image, config, onStatus);
 
-  if (!plates.length || plates.some((plate) => !plate.text || !Number.isFinite(plate.character_score) || plate.character_score < 0.6)) {
-    onStatus('Checking uncertain readings with image enhancement…');
+  if (!plates.length || plates.some((plate) => !plate.text || !Number.isFinite(plate.character_score) || plate.character_score < 0.78)) {
+    onStatus('Retrying uncertain plates with low-light and contrast enhancement…');
     plates = mergePasses(plates, await runRecognitionPass(enhancedCanvas(image), config, onStatus));
   }
 
   return {
-    engine: 'browser-fast-alpr-onnx',
-    processing_location: 'browser',
+    engine: 'browser-fast-alpr-onnx-multiscale',
+    processing_location: 'device',
     human_verification_required: true,
     plates
   };
