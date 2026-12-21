@@ -24,17 +24,7 @@ const assets = [
     url: 'https://huggingface.co/bola23/trafficvision-plate-ocr-cct-s/resolve/main/cct_s_v2_global_plate_config.yaml',
     minBytes: 100
   },
-  {
-    name: 'PP-OCRv6_rec_small.onnx',
-    url: 'https://huggingface.co/DjB314/RapidOCR/resolve/main/v3.9.2/onnx/PP-OCRv6/rec/PP-OCRv6_rec_small.onnx',
-    minBytes: 100000,
-    sha256: '6f327246b50388f3c176ae304bd95767ea6dc0c9ae92153ef8cbe210b3c14884'
-  },
-  {
-    name: 'ppocrv6_dict.txt',
-    url: 'https://huggingface.co/DjB314/RapidOCR/resolve/main/v3.9.2/paddle/PP-OCRv6/rec/PP-OCRv6_rec_small/ppocrv6_dict.txt',
-    minBytes: 1000
-  }
+
 ];
 
 async function downloadAsset(asset) {
