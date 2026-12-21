@@ -306,7 +306,7 @@ function createPlateCard(plate, index) {
 
   const label = document.createElement('span');
   label.className = 'accuracy-label';
-  label.textContent = 'ACCURACY';
+  label.textContent = 'CONFIDENCE';
 
   inner.append(value, label);
   ring.append(inner);
