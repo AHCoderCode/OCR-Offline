@@ -10,8 +10,6 @@ const URLS = {
   plateConfigs: [
     localAsset('models/cct_s_v2_global_plate_config.yaml')
   ],
-  englishModel: localAsset('models/PP-OCRv6_rec_small.onnx'),
-  englishDict: localAsset('models/ppocrv6_dict.txt')
 };
 
 const CACHE_DB = 'browser-anpr-model-cache';
@@ -24,25 +22,6 @@ const sessions = new Map();
 const sessionRunQueues = new Map();
 let plateConfigPromise;
 let ortReady = false;
-
-const REGION_LABELS = [
-  ['KHYBERPAKHTUNKHWA', 'Khyber Pakhtunkhwa', null],
-  ['AZADJAMMUKASHMIR', 'Azad Jammu and Kashmir', null],
-  ['GILGITBALTISTAN', 'Gilgit-Baltistan', null],
-  ['BALOCHISTAN', 'Balochistan', null],
-  ['PESHAWAR', 'Khyber Pakhtunkhwa', 'Peshawar'],
-  ['KARACHI', 'Sindh', 'Karachi'],
-  ['QUETTA', 'Balochistan', 'Quetta'],
-  ['LAHORE', 'Punjab', 'Lahore'],
-  ['MULTAN', 'Punjab', 'Multan'],
-  ['MUZAFFARABAD', 'Azad Jammu and Kashmir', 'Muzaffarabad'],
-  ['ICT', 'Islamabad Capital Territory', 'Islamabad'],
-  ['ISLAMABAD', 'Islamabad Capital Territory', 'Islamabad'],
-  ['SINDH', 'Sindh', null],
-  ['PUNJAB', 'Punjab', null],
-  ['GILGIT', 'Gilgit-Baltistan', 'Gilgit']
-];
-const URDU_PAKISTAN = ['پاکستان', 'الباكستان', 'باكستان'];
 
 function configureRuntime() {
   if (ortReady) return;
@@ -240,11 +219,7 @@ async function getSession(url, label, onStatus) {
       enableCpuMemArena: true
     };
 
-    // The compact English label recognizer is deliberately WASM-only.
-    // Its shared session is invoked several times per image, and WebGPU has
-    // produced session-state errors on this browser path. The plate models
-    // can still use WebGPU when available.
-    if (url !== URLS.englishModel && navigator.gpu?.requestAdapter) {
+    if (navigator.gpu?.requestAdapter) {
       try {
         const adapter = await navigator.gpu.requestAdapter();
         if (adapter) {
@@ -589,7 +564,6 @@ function makePlateOcrInput(crop, config) {
 
 function decodePlate(outputs, config, session) {
   const plateName = session.outputNames.find((name) => name.toLowerCase() === 'plate') || session.outputNames[0];
-  const regionName = session.outputNames.find((name) => name.toLowerCase() === 'region');
   const data = outputs[plateName].data;
   const alphabet = Array.isArray(config.alphabet) ? config.alphabet : Array.from(String(config.alphabet));
   const slots = Number(config.max_plate_slots);
@@ -620,27 +594,9 @@ function decodePlate(outputs, config, session) {
     while (text.endsWith(padChar)) text = text.slice(0, -padChar.length);
   }
 
-  let modelRegion = null;
-  let modelRegionScore = null;
-  if (regionName && Array.isArray(config.plate_regions) && config.plate_regions.length) {
-    const regionData = outputs[regionName].data;
-    let bestIndex = 0;
-    let best = -Infinity;
-    for (let i = 0; i < regionData.length; i += 1) {
-      if (Number(regionData[i]) > best) {
-        best = Number(regionData[i]);
-        bestIndex = i;
-      }
-    }
-    modelRegion = config.plate_regions[bestIndex] || null;
-    modelRegionScore = Math.max(0, Math.min(1, best));
-  }
-
   return {
     text,
-    character_score: scores.length ? scores.reduce((sum, value) => sum + value, 0) / scores.length : null,
-    model_region_hint: modelRegion,
-    model_region_score: modelRegionScore
+    character_score: scores.length ? scores.reduce((sum, value) => sum + value, 0) / scores.length : null
   };
 }
 
@@ -651,244 +607,7 @@ async function readPlate(crop, config, onStatus) {
   return decodePlate(outputs, config, session);
 }
 
-async function getDictionary(url, key, onStatus) {
-  const cached = await cacheRead(key);
-  if (cached) return new TextDecoder().decode(cached);
-  onStatus?.('Loading the ' + key.split(':').pop() + ' OCR dictionary…');
-  const response = await fetch(url, { mode: 'cors', credentials: 'omit' });
-  if (!response.ok) throw new Error('OCR character dictionary download failed.');
-  const text = await response.text();
-  await cacheWrite(key, new TextEncoder().encode(text).buffer);
-  return text;
-}
 
-async function recognizeLabelLine(crop, lang, onStatus) {
-  const arabic = lang === 'arabic';
-  const modelUrl = arabic ? URLS.urduModel : URLS.englishModel;
-  const dictUrl = arabic ? URLS.urduDict : URLS.englishDict;
-  const dictionary = await getDictionary(dictUrl, 'dictionary:' + lang, onStatus);
-  const chars = dictionary.replace(/\r/g, '').split('\n').filter(Boolean);
-  chars.push(' ');
-  chars.unshift('');
-
-  const session = await getSession(modelUrl, arabic ? 'Urdu label recognizer' : 'English label recognizer', onStatus);
-  const h = 48;
-  const maxW = 320;
-  const ratio = crop.width / Math.max(1, crop.height);
-  const resizedW = Math.max(1, Math.min(maxW, Math.ceil(h * ratio)));
-  const data = pixelsOf(resizeCanvas(crop, resizedW, h)).data;
-  const tensorData = new Float32Array(3 * h * maxW);
-
-  for (let y = 0; y < h; y += 1) {
-    for (let x = 0; x < resizedW; x += 1) {
-      const src = (y * resizedW + x) * 4;
-      const dst = y * maxW + x;
-      tensorData[dst] = data[src + 2] / 127.5 - 1;
-      tensorData[h * maxW + dst] = data[src + 1] / 127.5 - 1;
-      tensorData[h * maxW * 2 + dst] = data[src] / 127.5 - 1;
-    }
-  }
-
-  const tensor = new ort.Tensor('float32', tensorData, [1, 3, h, maxW]);
-  const outputMap = await runWithSessionLock(modelUrl, session, { [session.inputNames[0]]: tensor });
-  const output = outputMap[session.outputNames[0]];
-  const dims = output.dims;
-  const timeSteps = Number(dims[dims.length - 2]);
-  const vocab = Number(dims[dims.length - 1]);
-  if (!timeSteps || !vocab || output.data.length < timeSteps * vocab) {
-    throw new Error('Label OCR returned an unsupported output shape.');
-  }
-  if (chars.length !== vocab) {
-    throw new Error('Label OCR dictionary mismatch: the model outputs ' + vocab +
-      ' character classes but the dictionary contains ' + chars.length + '.');
-  }
-
-  let previous = -1;
-  let text = '';
-  const confidence = [];
-  for (let step = 0; step < timeSteps; step += 1) {
-    let bestIndex = 0;
-    let best = -Infinity;
-    for (let j = 0; j < vocab; j += 1) {
-      const value = Number(output.data[step * vocab + j]);
-      if (value > best) {
-        best = value;
-        bestIndex = j;
-      }
-    }
-    if (bestIndex !== 0 && bestIndex !== previous && chars[bestIndex]) {
-      text += chars[bestIndex];
-      confidence.push(Math.max(0, Math.min(1, best)));
-    }
-    previous = bestIndex;
-  }
-
-  return {
-    text: text.trim(),
-    score: confidence.length ? confidence.reduce((a, b) => a + b, 0) / confidence.length : 0,
-    language: lang
-  };
-}
-
-function reverseString(text) {
-  return Array.from(text || '').reverse().join('');
-}
-
-function normalizeLatin(text) {
-  return String(text || '').normalize('NFKD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toUpperCase().replace(/[^A-Z0-9]/g, '');
-}
-
-function locateRegion(texts) {
-  const matches = [];
-
-  for (const rawText of texts) {
-    const rawValue = String(rawText || '');
-    const normalized = normalizeLatin(rawValue);
-    const tokens = rawValue.toUpperCase().match(/[A-Z0-9]+/g) || [];
-
-    for (const [marker, region, city] of REGION_LABELS) {
-      const found = marker === 'ICT'
-        ? tokens.includes('ICT')
-        : normalized.includes(marker);
-
-      if (found) matches.push({ region, city, rawText: rawValue });
-    }
-  }
-
-  const regions = [...new Set(matches.map((item) => item.region))];
-  if (regions.length !== 1) return null;
-
-  const region = regions[0];
-  const matched = matches.find((item) => item.region === region);
-
-  return {
-    region_hint: region,
-    city_hint: matched?.city || null,
-    matched_text: matched?.rawText || ''
-  };
-}
-
-function isPakistanText(text) {
-  const value = String(text || '').replace(/\s/g, '');
-  const reversed = reverseString(value);
-  return URDU_PAKISTAN.some((word) => value.includes(word) || reversed.includes(word)) ||
-    /PAKISTAN/i.test(value);
-}
-
-async function addLabelHints(plate, sourceImage, onStatus) {
-  const width = plate.box.x2 - plate.box.x1;
-  const height = plate.box.y2 - plate.box.y1;
-  if (width < 20 || height < 12) return plate;
-
-  // Rectify the slanted regional line into a single horizontal text strip.
-  const left = plate.box.x1 + width * 0.28;
-  const right = plate.box.x2 - width * 0.015;
-  const regionCrop = cropAffine(
-    sourceImage,
-    { x: left, y: plate.box.y1 + height * 0.64 },
-    { x: right, y: plate.box.y1 + height * 0.46 },
-    { x: left, y: plate.box.y1 + height * 0.85 },
-    360,
-    72
-  );
-
-  // This crop excludes the registration number and reads the separate badge.
-  const badgeLeft = plate.box.x1 + width * 0.39;
-  const badgeRight = plate.box.x1 + width * 0.83;
-  const badgeCrop = cropAffine(
-    sourceImage,
-    { x: badgeLeft, y: plate.box.y1 + height * 0.86 },
-    { x: badgeRight, y: plate.box.y1 + height * 0.77 },
-    { x: badgeLeft, y: Math.min(sourceImage.height, plate.box.y1 + height * 1.02) },
-    240,
-    72
-  );
-
-  const countryCrop = cropCanvas(sourceImage, {
-    x1: plate.box.x1 + width * 0.02,
-    y1: plate.box.y1 + height * 0.78,
-    x2: plate.box.x1 + width * 0.27,
-    y2: Math.min(sourceImage.height, plate.box.y1 + height * 1.01)
-  });
-
-  const runLabelOcr = async (crop, label, deskew = false) => {
-    if (!crop) return { value: null, error: null };
-    try {
-      const input = deskew ? deskewLabelCrop(crop, 8) : crop;
-      return {
-        value: await recognizeLabelLine(input, 'english', onStatus),
-        error: null
-      };
-    } catch (error) {
-      console.warn(label + ' OCR failed:', error);
-      return {
-        value: null,
-        error: label + ': ' + (error.message || 'recognition failed')
-      };
-    }
-  };
-
-  onStatus?.('Reading the regional line and nearby vehicle text…');
-
-  // ONNX Runtime Web can reject overlapping run() calls on the same
-  // InferenceSession. All three label crops share the English recognizer,
-  // so execute them sequentially while retaining parallel model loading
-  // elsewhere in the application.
-  const regionState = await runLabelOcr(regionCrop, 'Regional line');
-  const badgeState = await runLabelOcr(badgeCrop, 'Vehicle badge');
-  const countryState = await runLabelOcr(countryCrop, 'Country label');
-
-  const regionResult = regionState.value;
-  const badgeResult = badgeState.value;
-  const countryResult = countryState.value;
-  const candidates = [regionResult, badgeResult, countryResult].filter(
-    (item) => item && item.text && normalizeLatin(item.text)
-  );
-  const plateKey = normalizeLatin(plate.text);
-  const visible = [];
-  const seen = new Set();
-
-  for (const item of candidates) {
-    const text = String(item.text || '').trim();
-    const key = normalizeLatin(text);
-    if (!key || (plateKey && (key === plateKey || plateKey.includes(key)))) continue;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    visible.push({
-      text,
-      language: 'english',
-      score: item.score
-    });
-  }
-
-  if (countryResult && isPakistanText(countryResult.text)) {
-    plate.country_hint = 'Pakistan';
-    plate.country_text = countryResult.text;
-    plate.country_score = countryResult.score;
-  }
-
-  const regionMatch = locateRegion([regionResult?.text, badgeResult?.text, countryResult?.text].filter(Boolean));
-  if (regionMatch) {
-    const matched = [regionResult, badgeResult].find(
-      (item) => item?.text === regionMatch.matched_text
-    );
-    plate.region_hint = regionMatch.region_hint;
-    plate.city_hint = regionMatch.city_hint;
-    plate.region_text = regionMatch.matched_text;
-    plate.region_score = matched?.score ?? null;
-  }
-
-  plate.visible_texts = visible;
-  plate.label_ocr_texts = visible;
-
-  const errors = [regionState.error, badgeState.error, countryState.error].filter(Boolean);
-  if (errors.length) plate.label_ocr_error = errors.join(' | ');
-  else delete plate.label_ocr_error;
-
-  return plate;
-}
 function iou(a, b) {
   const x1 = Math.max(a.x1, b.x1);
   const y1 = Math.max(a.y1, b.y1);
@@ -926,12 +645,6 @@ async function runRecognitionPass(image, config, onStatus) {
       text: text.text,
       detection_score: detection.detection_score,
       character_score: text.character_score,
-      region_hint: text.model_region_hint,
-      region_score: text.model_region_score,
-      country_hint: null,
-      country_text: null,
-      country_score: null,
-      city_hint: null,
       alternative_texts: [],
       box: detection.box,
       human_verification_required: true
@@ -982,7 +695,7 @@ export async function runBrowserAnpr(file, onStatus = () => {}) {
   };
 }
 
-export async function enrichBrowserAnprLabels(file, plates, onStatus = () => {}) {
+
   if (!(file instanceof File)) throw new Error('Choose an image first.');
   if (!Array.isArray(plates) || plates.length === 0) return plates || [];
   const image = await fileToCanvas(file);
