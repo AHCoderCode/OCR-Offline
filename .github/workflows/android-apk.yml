@@ -44,6 +44,9 @@ jobs:
       - name: Create Android project
         run: npx cap add android
 
+      - name: Install native Android image decoder
+        run: node scripts/patch-android-native-decoder.mjs
+
       - name: Copy web app into Android project
         run: npx cap sync android
 
