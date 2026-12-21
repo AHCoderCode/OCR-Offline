@@ -340,11 +340,47 @@ function canvasOf(width, height) {
 }
 
 async function fileToCanvas(file) {
-  const bitmap = await createImageBitmap(file);
-  const canvas = canvasOf(bitmap.width, bitmap.height);
-  canvas.getContext('2d', { willReadFrequently: true }).drawImage(bitmap, 0, 0);
-  bitmap.close();
-  return canvas;
+  let source = null;
+  let objectUrl = null;
+
+  if (typeof createImageBitmap === 'function') {
+    try {
+      source = await createImageBitmap(file);
+    } catch (error) {
+      console.warn('Native image bitmap decoding failed; trying the WebView image decoder.', error);
+    }
+  }
+
+  if (!source) {
+    objectUrl = URL.createObjectURL(file);
+    source = await new Promise((resolve, reject) => {
+      const image = new Image();
+      image.onload = () => resolve(image);
+      image.onerror = () => reject(new Error(
+        'Android could not decode this image. Please choose a standard JPG or PNG photo from your gallery.'
+      ));
+      image.src = objectUrl;
+    });
+  }
+
+  try {
+    const width = source.width || source.naturalWidth;
+    const height = source.height || source.naturalHeight;
+    if (!width || !height) {
+      throw new Error('The selected image has invalid dimensions. Please choose another JPG or PNG photo.');
+    }
+
+    const canvas = canvasOf(width, height);
+    const context = canvas.getContext('2d', { willReadFrequently: true });
+    if (!context) {
+      throw new Error('Android could not prepare the image for recognition.');
+    }
+    context.drawImage(source, 0, 0, width, height);
+    return canvas;
+  } finally {
+    if (typeof source.close === 'function') source.close();
+    if (objectUrl) URL.revokeObjectURL(objectUrl);
+  }
 }
 
 function pixelsOf(canvas) {
