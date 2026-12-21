@@ -2,121 +2,109 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <meta name="theme-color" content="#0b0e16">
-    <link rel="stylesheet" href="/src/anpr-polish.css">
-    <meta
-      name="description"
-      content="Detect visible vehicle number plates and read their characters from an image."
-    >
-    <title>Number Plate Reader</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="theme-color" content="#080b10">
+    <meta name="description" content="Offline number plate recognition.">
+    <title>Plate Scanner</title>
   </head>
   <body>
-    <div id="app">
-      <main class="workspace">
-        <header class="page-header">
-          <div>
-            <span class="eyebrow">VEHICLE IMAGE RECOGNITION</span>
-            <h1>Number plate reader</h1>
-            <p>Upload a vehicle image to locate visible number plates and read their characters. Recognition runs on this device.</p>
+    <main class="app-shell">
+      <header class="topbar">
+        <div class="app-mark" aria-hidden="true">
+          <svg viewBox="0 0 32 32" fill="none">
+            <path d="M5 10V6h4M23 6h4v4M27 22v4h-4M9 26H5v-4" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
+            <path d="M9 13h14v7H9zM12 16h8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </div>
+        <div class="topbar-title">
+          <span>NUMBER PLATE</span>
+          <h1>Scanner</h1>
+        </div>
+        <div class="offline-chip"><i></i>OFFLINE</div>
+      </header>
+
+      <section class="workspace">
+        <section class="panel upload-panel">
+          <div class="panel-heading">
+            <span class="panel-index">01</span>
+            <div>
+              <span class="panel-kicker">INPUT</span>
+              <h2>Vehicle image</h2>
+            </div>
           </div>
-          <div class="engine-chip"><span class="engine-dot"></span> Browser-based recognition</div>
-        </header>
 
-        <section class="layout">
-          <section class="panel upload-panel">
-            <div class="panel-heading">
-              <div>
-                <span class="section-label">01 / IMAGE</span>
-                <h2>Upload vehicle image</h2>
-                <p>Use a clear photo with the plate visible. Original image quality is preserved.</p>
-              </div>
-              <span class="heading-mark" aria-hidden="true">↥</span>
+          <input id="fileInput" type="file" accept="image/jpeg,image/png,image/webp" hidden>
+
+          <div id="dropZone" class="drop-zone" role="button" tabindex="0" aria-label="Choose a vehicle image">
+            <div class="upload-symbol" aria-hidden="true">
+              <svg viewBox="0 0 48 48" fill="none">
+                <path d="M24 30V8m0 0-8 8m8-8 8 8" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+                <path d="M10 28v10a3 3 0 0 0 3 3h22a3 3 0 0 0 3-3V28" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
+              </svg>
             </div>
+            <strong>Choose image</strong>
+            <span>Tap to browse or drop a file</span>
+            <small>JPG / PNG / WEBP · 4 MB MAX</small>
+          </div>
 
-            <input id="fileInput" type="file" accept="image/jpeg,image/png,image/webp" hidden>
-
-            <div id="dropZone" class="drop-zone" role="button" tabindex="0" aria-label="Choose or drop a vehicle image">
-              <div class="upload-icon" aria-hidden="true">
-                <svg viewBox="0 0 48 48" fill="none">
-                  <path d="M24 31V8m0 0-9 9m9-9 9 9" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
-                  <path d="M10 30v8a3 3 0 0 0 3 3h22a3 3 0 0 0 3-3v-8" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>
-                </svg>
-              </div>
-              <strong>Drop a vehicle image here</strong>
-              <span>or <b>browse files</b></span>
-              <small>JPG, PNG or WebP · up to 4 MB</small>
+          <div id="fileDetails" class="file-details hidden">
+            <div class="file-type">IMG</div>
+            <div class="file-copy">
+              <strong id="fileName">Image selected</strong>
+              <small id="fileSize"></small>
             </div>
+            <button id="removeBtn" class="remove-button" type="button" aria-label="Remove image">×</button>
+          </div>
 
-            <div id="fileDetails" class="file-details hidden">
-              <span class="file-mark" aria-hidden="true">IMG</span>
-              <div class="file-copy">
-                <strong id="fileName">No image selected</strong>
-                <small id="fileSize"></small>
-              </div>
-              <button id="removeBtn" class="icon-button" type="button" aria-label="Remove image">×</button>
+          <div id="uploadStatus" class="status-line" role="status">Select an image to begin.</div>
+
+          <div id="previewStage" class="preview-stage hidden">
+            <div class="preview-topline">
+              <span>PREVIEW</span>
+              <span id="imageDimensions"></span>
             </div>
+            <canvas id="previewCanvas" aria-label="Vehicle image with detected plate highlighted"></canvas>
+          </div>
 
-            <div id="uploadStatus" class="status-line" role="status">No image selected.</div>
+          <button id="scanBtn" class="primary-btn" type="button" disabled>
+            <span class="button-label">Scan plate</span>
+            <span class="button-arrow" aria-hidden="true">↗</span>
+          </button>
 
-            <div id="previewStage" class="preview-stage hidden">
-              <div class="preview-topline">
-                <span>IMAGE PREVIEW</span>
-                <span id="imageDimensions"></span>
-              </div>
-              <canvas id="previewCanvas" aria-label="Uploaded image with detected number plates highlighted"></canvas>
-            </div>
-
-            <button id="scanBtn" class="primary-btn" type="button" disabled>
-              <span class="button-label">Detect number plate</span>
-              <span class="button-arrow" aria-hidden="true">→</span>
-            </button>
-
-            <div id="processingLine" class="processing-line hidden" role="status">
-              <span class="spinner"></span>
-              <span id="processingText">Detecting plates and reading characters…</span>
-            </div>
-          </section>
-
-          <section class="panel result-panel">
-            <div class="panel-heading">
-              <div>
-                <span class="section-label">02 / RECOGNITION</span>
-                <h2>Recognition results</h2>
-                <p>Each possible plate is shown with model scores and its image location.</p>
-              </div>
-              <span id="resultCount" class="count-pill">0 plates</span>
-            </div>
-
-            <div class="result-toolbar">
-              <span id="resultSummary">Waiting for an image</span>
-              <div class="result-actions">
-                <button id="copyBtn" class="secondary-btn" type="button" disabled>Copy</button>
-                <button id="downloadBtn" class="secondary-btn" type="button" disabled>Download</button>
-              </div>
-            </div>
-
-            <div id="emptyState" class="empty-state">
-              <div class="empty-icon" aria-hidden="true">⌁</div>
-              <strong>No recognition yet</strong>
-              <span>Choose a vehicle image, then run plate detection.</span>
-            </div>
-
-            <div id="plateResults" class="plate-results"></div>
-
-            <div class="verification-note">
-              <span class="note-icon" aria-hidden="true">!</span>
-              <p><strong>Human verification required.</strong> OCR scores are not proof that a plate is genuine or that a reading is correct. Check the characters against the image.</p>
-            </div>
-          </section>
+          <div id="processingLine" class="processing-line hidden" role="status">
+            <span class="spinner"></span>
+            <span id="processingText">Scanning…</span>
+          </div>
         </section>
 
-        <footer class="page-footer">
-          Browser-side processing · First-time model setup is saved in this browser · Repeated tests on this same site reuse the models · No vehicle database connected
-        </footer>
-      </main>
+        <section class="panel result-panel">
+          <div class="panel-heading result-heading">
+            <span class="panel-index">02</span>
+            <div>
+              <span class="panel-kicker">OUTPUT</span>
+              <h2>Detected plate</h2>
+            </div>
+            <button id="copyBtn" class="copy-button" type="button" aria-label="Copy number plate" disabled>
+              <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <rect x="8" y="8" width="11" height="12" rx="2" stroke="currentColor" stroke-width="1.8"/>
+                <path d="M15 8V5.8A1.8 1.8 0 0 0 13.2 4H6a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h2" stroke="currentColor" stroke-width="1.8"/>
+              </svg>
+            </button>
+          </div>
+
+          <div id="emptyState" class="empty-state">
+            <div class="empty-art" aria-hidden="true">
+              <span></span><span></span><span></span>
+            </div>
+            <strong>Ready to scan</strong>
+            <span></span>
+          </div>
+
+          <div id="plateResults" class="plate-results"></div>
+        </section>
+      </section>
       <div id="toast" class="toast" role="status" aria-live="polite"></div>
-    </div>
+    </main>
     <script type="module" src="/src/main.js"></script>
   </body>
 </html>
