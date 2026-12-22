@@ -368,12 +368,9 @@ button { -webkit-tap-highlight-color: transparent; }
   .plate-card { padding: 13px; }
   .plate-number { padding: 14px 8px; font-size: clamp(19px, 6vw, 25px); letter-spacing: 1px; }
 }
-@supports (animation-timeline: view()) {
-  .plate-card {
-    animation: reveal-card linear both;
-    animation-timeline: view();
-    animation-range: entry 0% entry 42%;
-  }
+@media (prefers-reduced-motion: no-preference) {
+  .panel { animation: panel-appear 220ms ease-out both; }
+  .plate-card { animation: reveal-card 180ms ease-out both; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
@@ -382,4 +379,49 @@ button { -webkit-tap-highlight-color: transparent; }
     animation-iteration-count: 1 !important;
     transition-duration: .01ms !important;
   }
+}
+
+
+/* Lightweight final interaction polish */
+html { scroll-behavior: smooth; }
+body { background: #050505; }
+.panel {
+  border-color: #242a26;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, .22);
+}
+.panel-heading h2 { letter-spacing: -.55px; }
+.result-panel { align-self: start; }
+.plate-card {
+  border-color: #29322c;
+  background: linear-gradient(135deg, #101311 0%, #090b09 70%);
+  contain: layout paint style;
+}
+.plate-card:focus-within { border-color: rgba(41, 217, 120, .55); }
+.score-track { height: 9px; }
+.score-fill { transition-duration: 620ms; }
+.copy-button:focus-visible,
+.remove-button:focus-visible,
+.primary-btn:focus-visible,
+.drop-zone:focus-visible {
+  outline: 2px solid var(--green);
+  outline-offset: 3px;
+}
+@keyframes panel-appear {
+  from { opacity: 0; transform: translateY(5px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@media (max-width: 820px) {
+  .workspace { gap: 12px; }
+  .panel { padding: 18px; }
+  .empty-state { min-height: 175px; }
+  .plate-results { gap: 10px; }
+}
+@media (max-width: 420px) {
+  .app-shell { width: calc(100% - 20px); }
+  .panel { padding: 14px; }
+  .plate-number { font-size: clamp(18px, 5.7vw, 24px); }
+  .score-track { height: 8px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
 }

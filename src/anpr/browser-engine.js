@@ -15,6 +15,7 @@ const URLS = {
   ],
 };
 
+const MAX_IMAGE_PIXELS = 10_000_000;
 const CACHE_DB = 'browser-anpr-model-cache';
 const DB_VERSION = 1;
 const STORE = 'models';
@@ -33,7 +34,7 @@ function configureRuntime() {
   ort.env.wasm.numThreads = window.crossOriginIsolated
     ? Math.max(1, Math.min(2, cores))
     : 1;
-  ort.env.wasm.proxy = false;
+  ort.env.wasm.proxy = typeof Worker !== 'undefined' && typeof URL.createObjectURL === 'function';
   ort.env.wasm.wasmPaths = new URL(BASE_URL + 'wasm/', window.location.href).toString();
   ortReady = true;
 }
@@ -222,24 +223,6 @@ async function getSession(url, label, onStatus) {
       enableCpuMemArena: true
     };
 
-    if (navigator.gpu?.requestAdapter) {
-      try {
-        const adapter = await navigator.gpu.requestAdapter();
-        if (adapter) {
-          try {
-            return await ort.InferenceSession.create(new Uint8Array(bytes), {
-              ...options,
-              executionProviders: ['webgpu', 'wasm']
-            });
-          } catch (error) {
-            console.warn('WebGPU session unavailable; using WebAssembly.', error);
-          }
-        }
-      } catch (error) {
-        console.warn('WebGPU adapter unavailable; using WebAssembly.', error);
-      }
-    }
-
     return ort.InferenceSession.create(new Uint8Array(bytes), {
       ...options,
       executionProviders: ['wasm']
@@ -384,15 +367,20 @@ async function fileToCanvas(file) {
   }
 
   try {
-    const width = source.width || source.naturalWidth;
-    const height = source.height || source.naturalHeight;
-    if (!width || !height) {
+    const originalWidth = source.width || source.naturalWidth;
+    const originalHeight = source.height || source.naturalHeight;
+    if (!originalWidth || !originalHeight) {
       throw new Error('The selected image has invalid dimensions.');
     }
 
+    const scale = Math.min(1, Math.sqrt(MAX_IMAGE_PIXELS / (originalWidth * originalHeight)));
+    const width = Math.max(1, Math.round(originalWidth * scale));
+    const height = Math.max(1, Math.round(originalHeight * scale));
     const canvas = canvasOf(width, height);
     const context = canvas.getContext('2d', { willReadFrequently: true });
     if (!context) throw new Error('The image could not be prepared for recognition.');
+    context.imageSmoothingEnabled = true;
+    context.imageSmoothingQuality = 'high';
     context.drawImage(source, 0, 0, width, height);
     return canvas;
   } finally {
@@ -506,23 +494,171 @@ function suppressDuplicateDetections(candidates) {
   return accepted.sort((a, b) => a.box.y1 - b.box.y1 || a.box.x1 - b.box.x1);
 }
 
+function projectionRuns(values, threshold, mergeGap = 0) {
+  const runs = [];
+  let start = -1;
+  let last = -1;
+
+  for (let index = 0; index < values.length; index += 1) {
+    if (values[index] > threshold) {
+      if (start < 0) start = index;
+      else if (index - last > mergeGap + 1) {
+        runs.push([start, last]);
+        start = index;
+      }
+      last = index;
+    }
+  }
+
+  if (start >= 0) runs.push([start, last]);
+  return runs;
+}
+
+function detectAlignedPlatePanels(image) {
+  const maxSide = 1600;
+  const scale = Math.min(1, maxSide / Math.max(image.width, image.height));
+  const width = Math.max(1, Math.round(image.width * scale));
+  const height = Math.max(1, Math.round(image.height * scale));
+  const analysis = scale < 1 ? resizeCanvas(image, width, height) : image;
+  const pixels = pixelsOf(analysis).data;
+
+  const cornerSamples = [];
+  const cornerSize = Math.max(4, Math.floor(Math.min(width, height) * 0.012));
+  const corners = [
+    [0, 0],
+    [Math.max(0, width - cornerSize), 0],
+    [0, Math.max(0, height - cornerSize)],
+    [Math.max(0, width - cornerSize), Math.max(0, height - cornerSize)]
+  ];
+
+  for (const [left, top] of corners) {
+    let r = 0;
+    let g = 0;
+    let b = 0;
+    let count = 0;
+    for (let y = top; y < Math.min(height, top + cornerSize); y += 1) {
+      for (let x = left; x < Math.min(width, left + cornerSize); x += 1) {
+        const offset = (y * width + x) * 4;
+        r += pixels[offset];
+        g += pixels[offset + 1];
+        b += pixels[offset + 2];
+        count += 1;
+      }
+    }
+    cornerSamples.push([r / count, g / count, b / count]);
+  }
+
+  const background = [0, 1, 2].map((channel) =>
+    cornerSamples.reduce((sum, sample) => sum + sample[channel], 0) / cornerSamples.length
+  );
+  if (background.some((channel) => channel < 218)) return [];
+
+  const rowCounts = new Uint32Array(height);
+  const foreground = new Uint8Array(width * height);
+  const threshold = 18;
+
+  for (let y = 0; y < height; y += 1) {
+    let count = 0;
+    for (let x = 0; x < width; x += 1) {
+      const offset = (y * width + x) * 4;
+      const deviation = Math.max(
+        Math.abs(pixels[offset] - background[0]),
+        Math.abs(pixels[offset + 1] - background[1]),
+        Math.abs(pixels[offset + 2] - background[2])
+      );
+      if (deviation > threshold) {
+        foreground[y * width + x] = 1;
+        count += 1;
+      }
+    }
+    rowCounts[y] = count;
+  }
+
+  const rowThreshold = Math.max(12, Math.round(width * 0.015));
+  const rowBands = projectionRuns(rowCounts, rowThreshold, Math.max(3, Math.round(height * 0.004)));
+  const rows = [];
+
+  for (const [top, bottom] of rowBands) {
+    const bandHeight = bottom - top + 1;
+    if (bandHeight < Math.max(36, height * 0.035)) continue;
+
+    const columnCounts = new Uint32Array(width);
+    for (let y = top; y <= bottom; y += 1) {
+      const rowOffset = y * width;
+      for (let x = 0; x < width; x += 1) {
+        if (foreground[rowOffset + x]) columnCounts[x] += 1;
+      }
+    }
+
+    const columnThreshold = Math.max(3, Math.round(bandHeight * 0.02));
+    const columnRuns = projectionRuns(columnCounts, columnThreshold, Math.max(2, Math.round(width * 0.002)));
+    const boxes = [];
+
+    for (const [left, right] of columnRuns) {
+      const boxWidth = right - left + 1;
+      const ratio = boxWidth / bandHeight;
+      if (boxWidth < Math.max(100, width * 0.065) || ratio < 1.35 || ratio > 4.5) continue;
+
+      const padX = boxWidth * 0.012;
+      const padY = bandHeight * 0.018;
+      boxes.push({
+        box: {
+          x1: Math.max(0, Math.floor((left - padX) / scale)),
+          y1: Math.max(0, Math.floor((top - padY) / scale)),
+          x2: Math.min(image.width, Math.ceil((right + 1 + padX) / scale)),
+          y2: Math.min(image.height, Math.ceil((bottom + 1 + padY) / scale))
+        },
+        width: boxWidth / scale,
+        height: bandHeight / scale
+      });
+    }
+
+    if (boxes.length >= 2) rows.push(boxes);
+  }
+
+  const candidates = rows.flat();
+  if (rows.length < 2 || candidates.length < 4) return [];
+
+  const medianWidth = [...candidates].map((item) => item.width).sort((a, b) => a - b)[Math.floor(candidates.length / 2)];
+  const medianHeight = [...candidates].map((item) => item.height).sort((a, b) => a - b)[Math.floor(candidates.length / 2)];
+  const consistent = candidates.filter((item) =>
+    item.width >= medianWidth * 0.55 &&
+    item.width <= medianWidth * 1.65 &&
+    item.height >= medianHeight * 0.55 &&
+    item.height <= medianHeight * 1.65
+  );
+
+  if (consistent.length < 4) return [];
+  return consistent.map((item) => ({
+    box: item.box,
+    detection_score: 0.4,
+    candidate_source: 'aligned-panel-layout'
+  })).sort((a, b) => a.box.y1 - b.box.y1 || a.box.x1 - b.box.x1);
+}
+
 function tileStarts(length, tileLength) {
   const last = Math.max(0, length - tileLength);
-  return [...new Set([0, Math.round(last / 2), last])];
+  return [...new Set([0, last])];
 }
 
 async function detectPlates(image, onStatus) {
+  const panelCandidates = detectAlignedPlatePanels(image);
+  if (panelCandidates.length >= 4) {
+    onStatus?.('Found ' + panelCandidates.length + ' aligned image panels. Reading each candidate…');
+    return panelCandidates;
+  }
+
   onStatus?.('Scanning the full image…');
-  const full = await detectPlatesSingle(image, onStatus, 0.32);
+  const full = await detectPlatesSingle(image, onStatus, 0.30);
   const megapixels = (image.width * image.height) / 1_000_000;
 
   if (megapixels < 0.85 || image.width < 640 || image.height < 420) {
     return suppressDuplicateDetections(full);
   }
 
-  onStatus?.('Scanning nine overlapping high-detail regions…');
-  const tileWidth = Math.max(1, Math.ceil(image.width * 0.56));
-  const tileHeight = Math.max(1, Math.ceil(image.height * 0.56));
+  onStatus?.('Checking four overlapping high-detail regions…');
+  const tileWidth = Math.max(1, Math.ceil(image.width * 0.70));
+  const tileHeight = Math.max(1, Math.ceil(image.height * 0.70));
   const lefts = tileStarts(image.width, tileWidth);
   const tops = tileStarts(image.height, tileHeight);
   const combined = [...full];
@@ -740,18 +876,19 @@ function mergePasses(first, second) {
 
 async function readPlateRobust(crop, config, onStatus) {
   let best = await readPlate(crop, config, onStatus);
-  if (Number.isFinite(best.character_score) && best.character_score >= 0.82) return best;
+  if (Number.isFinite(best.character_score) && best.character_score >= 0.74) return best;
 
-  const variants = [
-    enhancedCanvas(crop),
-    deskewLabelCrop(crop, -7),
-    deskewLabelCrop(crop, 7)
-  ];
-  for (const variant of variants) {
-    const candidate = await readPlate(variant, config, onStatus);
-    if ((candidate.character_score || 0) > (best.character_score || 0)) best = candidate;
-    if (best.character_score >= 0.92) break;
+  const enhanced = await readPlate(enhancedCanvas(crop), config, onStatus);
+  if ((enhanced.character_score || 0) > (best.character_score || 0)) best = enhanced;
+
+  if ((best.character_score || 0) < 0.52) {
+    for (const degrees of [-5, 5]) {
+      const candidate = await readPlate(deskewLabelCrop(crop, degrees), config, onStatus);
+      if ((candidate.character_score || 0) > (best.character_score || 0)) best = candidate;
+      if ((best.character_score || 0) >= 0.70) break;
+    }
   }
+
   return best;
 }
 
@@ -768,23 +905,26 @@ function expandPlateBox(box, imageWidth, imageHeight) {
   };
 }
 
-async function runRecognitionPass(image, config, onStatus) {
+async function runRecognitionPass(image, config, onStatus, onPlateResult = () => {}) {
   const detections = await detectPlates(image, onStatus);
   const results = [];
   for (let index = 0; index < detections.length; index += 1) {
     const detection = detections[index];
-    onStatus?.('Reading detected plate ' + (index + 1) + ' of ' + detections.length + '…');
+    onStatus?.('Reading plate ' + (index + 1) + ' of ' + detections.length + '…');
     const crop = cropCanvas(image, expandPlateBox(detection.box, image.width, image.height));
     if (!crop) continue;
     const text = await readPlateRobust(crop, config, onStatus);
-    results.push({
+    const plate = {
       text: text.text,
       detection_score: detection.detection_score,
       character_score: text.character_score,
       alternative_texts: [],
       box: detection.box,
+      candidate_source: detection.candidate_source || 'model',
       human_verification_required: true
-    });
+    };
+    results.push(plate);
+    onPlateResult(plate, results.length, detections.length);
   }
   return results;
 }
@@ -799,29 +939,32 @@ export async function preloadBrowserAnpr(onStatus = () => {}) {
   onStatus('Plate models are ready and saved in this browser.');
   return true;
 }
-export async function runBrowserAnpr(file, onStatus = () => {}) {
+export async function runBrowserAnpr(file, onStatus = () => {}, preDecodedImage = null, onPlateResult = () => {}) {
   if (!(file instanceof File)) throw new Error('Choose an image file first.');
   if (file.size > 30 * 1024 * 1024) {
     throw new Error('This image is larger than the 30 MB file-size limit.');
   }
 
-  onStatus('Decoding the selected image…');
-  const image = await fileToCanvas(file);
-  if (image.width * image.height > 30_000_000) {
-    throw new Error('This image is larger than the supported 30-megapixel limit.');
+  onStatus('Preparing the image for recognition…');
+  const image = preDecodedImage && Number.isFinite(preDecodedImage.width) && Number.isFinite(preDecodedImage.height)
+    ? preDecodedImage
+    : await fileToCanvas(file);
+
+  if (image.width * image.height > MAX_IMAGE_PIXELS) {
+    throw new Error('This image exceeds the safe on-device processing size.');
   }
 
   onStatus('Loading the plate recognition configuration…');
   const config = await loadPlateConfig(onStatus);
-  let plates = await runRecognitionPass(image, config, onStatus);
+  let plates = await runRecognitionPass(image, config, onStatus, onPlateResult);
 
-  if (!plates.length || plates.some((plate) => !plate.text || !Number.isFinite(plate.character_score) || plate.character_score < 0.78)) {
-    onStatus('Retrying uncertain plates with low-light and contrast enhancement…');
-    plates = mergePasses(plates, await runRecognitionPass(enhancedCanvas(image), config, onStatus));
+  if (!plates.length) {
+    onStatus('No candidates found yet. Trying one low-light recovery pass…');
+    plates = await runRecognitionPass(enhancedCanvas(image), config, onStatus, onPlateResult);
   }
 
   return {
-    engine: 'browser-fast-alpr-onnx-multiscale',
+    engine: 'browser-fast-alpr-grid-aware',
     processing_location: 'device',
     human_verification_required: true,
     plates

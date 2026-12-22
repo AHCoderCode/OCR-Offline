@@ -21,7 +21,7 @@ import java.nio.ByteBuffer;
 
 @CapacitorPlugin(name = "NativeImageDecoder")
 public class NativeImageDecoderPlugin extends Plugin {
-    private static final long MAX_PIXELS = 24_000_000L;
+    private static final long MAX_PIXELS = 10_000_000L;
 
     @PluginMethod
     public void decode(PluginCall call) {
@@ -63,7 +63,7 @@ public class NativeImageDecoderPlugin extends Plugin {
             }
 
             ByteArrayOutputStream output = new ByteArrayOutputStream();
-            if (!bitmap.compress(Bitmap.CompressFormat.JPEG, 95, output)) {
+            if (!bitmap.compress(Bitmap.CompressFormat.JPEG, 88, output)) {
                 throw new IllegalStateException("The decoded image could not be converted for recognition.");
             }
 

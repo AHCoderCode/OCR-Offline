@@ -269,11 +269,27 @@ function handleFile(file) {
 }
 
 function modelScorePercent(plate) {
-  const scores = [plate.detection_score, plate.character_score]
-    .filter((value) => typeof value === 'number' && Number.isFinite(value))
-    .map((value) => Math.max(0, Math.min(1, value)));
-  if (!scores.length) return null;
-  return Math.round(Math.min(...scores) * 100);
+  const value = typeof plate.character_score === 'number' && Number.isFinite(plate.character_score)
+    ? plate.character_score
+    : plate.detection_score;
+  if (typeof value !== 'number' || !Number.isFinite(value)) return null;
+  return Math.round(Math.max(0, Math.min(1, value)) * 100);
+}
+
+function animateScore(valueElement, target) {
+  if (target === null) {
+    valueElement.textContent = '—';
+    return;
+  }
+  const duration = 620;
+  const started = performance.now();
+  const tick = (now) => {
+    const progress = Math.min(1, (now - started) / duration);
+    const eased = 1 - Math.pow(1 - progress, 3);
+    valueElement.textContent = Math.round(target * eased) + '%';
+    if (progress < 1) requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
 }
 
 function createPlateCard(plate, index) {
@@ -305,7 +321,7 @@ function createPlateCard(plate, index) {
 
   const value = document.createElement('strong');
   value.className = 'score-value';
-  value.textContent = accuracy === null ? '—' : accuracy + '%';
+  value.textContent = accuracy === null ? '—' : '0%';
 
   scoreHeader.append(label, value);
 
@@ -326,6 +342,7 @@ function createPlateCard(plate, index) {
 
   requestAnimationFrame(() => {
     fill.style.width = (accuracy ?? 0) + '%';
+    animateScore(value, accuracy);
   });
 
   const alternatives = Array.isArray(plate.alternative_texts)
@@ -341,7 +358,17 @@ function createPlateCard(plate, index) {
   return card;
 }
 
-function renderResults(data) {
+function appendProgressResult(plate, total) {
+  const index = lastResults.length;
+  lastResults.push(plate);
+  $('emptyState').classList.add('hidden');
+  plateResults.appendChild(createPlateCard(plate, index));
+  setResultSummary(lastResults.length + ' of ' + total + ' plates read');
+  $('copyBtn').disabled = !lastResults.some((item) => item.text);
+  showStatus('Reading plates… ' + lastResults.length + ' of ' + total);
+}
+
+function renderResults(data, options = {}) {
   lastResults = Array.isArray(data.plates) ? data.plates : [];
   plateResults.replaceChildren();
 
@@ -349,7 +376,7 @@ function renderResults(data) {
     $('emptyState').classList.remove('hidden');
     $('emptyState').querySelector('strong').textContent = 'No plate detected';
     setResultSummary('No plates found');
-    $('emptyState').querySelector('span').textContent = 'Try a sharper, brighter image with the plate fully visible.';
+    $('emptyState').querySelector('span').textContent = 'Try a clearer image with the plate area fully visible.';
     showStatus('No plate found. Try another image or angle.', 'error');
     $('copyBtn').disabled = true;
     drawPreview([]);
@@ -364,9 +391,11 @@ function renderResults(data) {
   });
 
   $('copyBtn').disabled = !lastResults.some((plate) => plate.text);
-  showStatus('Scan complete.', 'success');
-  drawPreview(lastResults);
-  persistCurrentState();
+  if (!options.partial) {
+    showStatus('Scan complete.', 'success');
+    drawPreview(lastResults);
+    persistCurrentState();
+  }
 }
 
 async function recognizePlate() {
@@ -384,11 +413,19 @@ async function recognizePlate() {
 
   try {
     const { runBrowserAnpr } = await import('./anpr/browser-engine.js');
-    const result = await runBrowserAnpr(fileForRun, (message) => {
-      if (runToken !== activeRunToken) return;
-      $('processingText').textContent = message;
-      showStatus(message);
-    });
+    const result = await runBrowserAnpr(
+      fileForRun,
+      (message) => {
+        if (runToken !== activeRunToken) return;
+        $('processingText').textContent = message;
+        showStatus(message);
+      },
+      previewImage,
+      (plate, completed, total) => {
+        if (runToken !== activeRunToken) return;
+        appendProgressResult(plate, total);
+      }
+    );
 
     if (runToken !== activeRunToken) return;
     renderResults(result);
