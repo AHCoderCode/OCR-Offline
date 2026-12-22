@@ -63,8 +63,8 @@ for (const asset of assets) await downloadAsset(asset);
 
 const runtimeDist = resolve('node_modules/onnxruntime-web/dist');
 const requiredRuntimeFiles = [
-  'ort-wasm-simd-threaded.mjs',
-  'ort-wasm-simd-threaded.wasm'
+  'ort-wasm-simd.mjs',
+  'ort-wasm-simd.wasm'
 ];
 for (const name of requiredRuntimeFiles) {
   const source = join(runtimeDist, name);
