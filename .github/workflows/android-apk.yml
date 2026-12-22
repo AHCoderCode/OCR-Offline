@@ -60,7 +60,9 @@ jobs:
           ./gradlew --no-daemon assembleDebug
           mkdir -p ../build
           cp app/build/outputs/apk/debug/app-debug.apk ../build/OCR-Offline.apk
-          unzip -l ../build/OCR-Offline.apk | grep -E 'assets/public/wasm/ort-wasm-simd-threaded\\.(mjs|wasm)$'
+          unzip -Z1 ../build/OCR-Offline.apk | tee ../build/apk-files.txt
+          grep -F 'ort-wasm-simd-threaded.mjs' ../build/apk-files.txt
+          grep -F 'ort-wasm-simd-threaded.wasm' ../build/apk-files.txt
 
       - name: Upload APK workflow artifact
         uses: actions/upload-artifact@v4
