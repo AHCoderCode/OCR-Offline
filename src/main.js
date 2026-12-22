@@ -33,6 +33,9 @@ let autoDetectionTimer = null;
 let autoPreviousBox = null;
 let autoPreviousStreak = 0;
 let autoFrameCanvas = null;
+let cameraGuideBox = { left: 0.07, top: 0.35, right: 0.93, bottom: 0.65 };
+let cameraGuideDrag = null;
+let lockedCameraOrientation = null;
 
 function showToast(message) {
   const toast = $('toast');
@@ -302,6 +305,13 @@ async function stopLiveCamera() {
   cameraTrack = null;
   const video = $('cameraVideo');
   if (video) video.srcObject = null;
+  try {
+    screen.orientation?.unlock?.();
+  } catch {
+  }
+  lockedCameraOrientation = null;
+  const rotate = $('rotateBtn');
+  if (rotate) rotate.textContent = 'Rotate view';
   const stage = $('cameraStage');
   if (stage) stage.classList.add('hidden');
   const flash = $('flashBtn');
@@ -344,6 +354,7 @@ async function openLiveCamera() {
     const video = $('cameraVideo');
     video.srcObject = cameraStream;
     await video.play();
+    updateCameraFrameLayout();
 
     cameraTrack = cameraStream.getVideoTracks()[0] || null;
     let capabilities = {};
@@ -398,7 +409,7 @@ function drawAutoRecognitionFrame() {
   const video = $('cameraVideo');
   if (!video || video.readyState < 2 || !video.videoWidth || !video.videoHeight) return null;
 
-  const maxSide = 960;
+  const maxSide = 800;
   const scale = Math.min(1, maxSide / Math.max(video.videoWidth, video.videoHeight));
   const width = Math.max(1, Math.round(video.videoWidth * scale));
   const height = Math.max(1, Math.round(video.videoHeight * scale));
@@ -435,6 +446,7 @@ async function scanAutoRecognitionFrame() {
       if (!autoRecognitionEnabled || !cameraStream) return;
 
       if (candidate) {
+        setCameraGuideFromDetection(candidate.box, frame);
         if (autoPreviousBox && cameraBoxOverlap(autoPreviousBox, candidate.box) >= 0.30) {
           autoPreviousStreak += 1;
         } else {
@@ -442,9 +454,9 @@ async function scanAutoRecognitionFrame() {
         }
         autoPreviousBox = candidate.box;
 
-        if (autoPreviousStreak >= 2) {
-          showStatus('Number plate detected. Capturing and reading…', 'success');
-          await captureLivePhoto(true);
+        if (candidate.detection_score >= 0.78 || autoPreviousStreak >= 2) {
+          showStatus('Number plate detected. Cropping and reading…', 'success');
+          await captureLivePhoto(true, candidate.box, frame);
           return;
         }
 
@@ -494,34 +506,156 @@ async function toggleCameraLight() {
   }
 }
 
-async function captureLivePhoto(autoCapture = false) {
+function clampCameraValue(value, min = 0.01, max = 0.99) {
+  return Math.max(min, Math.min(max, value));
+}
+
+function updateCameraGuide() {
+  const guide = $('cameraGuide');
+  if (!guide) return;
+  guide.style.left = (cameraGuideBox.left * 100) + '%';
+  guide.style.top = (cameraGuideBox.top * 100) + '%';
+  guide.style.width = ((cameraGuideBox.right - cameraGuideBox.left) * 100) + '%';
+  guide.style.height = ((cameraGuideBox.bottom - cameraGuideBox.top) * 100) + '%';
+}
+
+function updateCameraFrameLayout() {
+  const video = $('cameraVideo');
+  const frame = $('cameraFrame');
+  if (!video?.videoWidth || !video?.videoHeight || !frame) return;
+  const portrait = video.videoHeight > video.videoWidth;
+  frame.style.width = portrait ? 'min(100%, 236px)' : '100%';
+  frame.style.aspectRatio = video.videoWidth + ' / ' + video.videoHeight;
+  cameraGuideBox = portrait
+    ? { left: 0.14, top: 0.22, right: 0.86, bottom: 0.78 }
+    : { left: 0.07, top: 0.35, right: 0.93, bottom: 0.65 };
+  updateCameraGuide();
+}
+
+function setCameraGuideFromDetection(box, frame) {
+  if (!box || !frame?.width || !frame?.height) return;
+  const width = box.x2 - box.x1;
+  const height = box.y2 - box.y1;
+  const padX = width * 0.08;
+  const padY = height * 0.16;
+  cameraGuideBox = {
+    left: Math.max(0.01, Math.min(0.85, (box.x1 - padX) / frame.width)),
+    top: Math.max(0.01, Math.min(0.93, (box.y1 - padY) / frame.height)),
+    right: Math.max(0.15, Math.min(0.99, (box.x2 + padX) / frame.width)),
+    bottom: Math.max(0.07, Math.min(0.99, (box.y2 + padY) / frame.height))
+  };
+  if (cameraGuideBox.right - cameraGuideBox.left < 0.14) cameraGuideBox.right = Math.min(0.99, cameraGuideBox.left + 0.14);
+  if (cameraGuideBox.bottom - cameraGuideBox.top < 0.06) cameraGuideBox.bottom = Math.min(0.99, cameraGuideBox.top + 0.06);
+  updateCameraGuide();
+}
+
+function beginCameraGuideDrag(event) {
+  const handle = event.target.closest('[data-corner]');
+  if (!handle) return;
+  event.preventDefault();
+  event.stopPropagation();
+  cameraGuideDrag = { corner: handle.dataset.corner, pointerId: event.pointerId };
+  handle.setPointerCapture?.(event.pointerId);
+}
+
+function moveCameraGuideDrag(event) {
+  if (!cameraGuideDrag || event.pointerId !== cameraGuideDrag.pointerId) return;
+  const rect = $('cameraFrame').getBoundingClientRect();
+  const x = clampCameraValue((event.clientX - rect.left) / rect.width);
+  const y = clampCameraValue((event.clientY - rect.top) / rect.height);
+  const minWidth = 0.14;
+  const minHeight = 0.06;
+  const corner = cameraGuideDrag.corner;
+
+  if (corner.includes('left')) cameraGuideBox.left = Math.min(x, cameraGuideBox.right - minWidth);
+  if (corner.includes('right')) cameraGuideBox.right = Math.max(x, cameraGuideBox.left + minWidth);
+  if (corner.includes('top')) cameraGuideBox.top = Math.min(y, cameraGuideBox.bottom - minHeight);
+  if (corner.includes('bottom')) cameraGuideBox.bottom = Math.max(y, cameraGuideBox.top + minHeight);
+  updateCameraGuide();
+}
+
+function endCameraGuideDrag(event) {
+  if (cameraGuideDrag && event.pointerId === cameraGuideDrag.pointerId) cameraGuideDrag = null;
+}
+
+async function toggleCameraOrientation() {
+  const orientation = screen.orientation;
+  const current = lockedCameraOrientation || (orientation?.type?.startsWith('landscape') ? 'landscape' : 'portrait');
+  const next = current === 'landscape' ? 'portrait' : 'landscape';
+  if (typeof orientation?.lock !== 'function') {
+    showStatus('Rotate your phone to change the camera orientation on this device.', 'error');
+    return;
+  }
+  try {
+    await orientation.lock(next);
+    lockedCameraOrientation = next;
+    $('rotateBtn').textContent = next === 'landscape' ? 'Landscape view' : 'Portrait view';
+    showStatus('Camera orientation changed to ' + next + '.', 'success');
+    updateCameraFrameLayout();
+  } catch {
+    showStatus('Orientation locking is unavailable here. Rotate your phone; the camera will follow the device.', 'error');
+  }
+}
+
+async function captureLivePhoto(autoCapture = false, detectedBox = null, detectionFrame = null) {
   const video = $('cameraVideo');
   if (!cameraStream || !video.videoWidth || !video.videoHeight) {
     showStatus('The camera is not ready yet. Try again in a moment.', 'error');
     return;
   }
 
+  let sourceX;
+  let sourceY;
+  let sourceWidth;
+  let sourceHeight;
+  if (detectedBox && detectionFrame?.width && detectionFrame?.height) {
+    const scaleX = video.videoWidth / detectionFrame.width;
+    const scaleY = video.videoHeight / detectionFrame.height;
+    const boxWidth = detectedBox.x2 - detectedBox.x1;
+    const boxHeight = detectedBox.y2 - detectedBox.y1;
+    const padX = boxWidth * 0.08;
+    const padY = boxHeight * 0.16;
+    sourceX = Math.max(0, Math.floor((detectedBox.x1 - padX) * scaleX));
+    sourceY = Math.max(0, Math.floor((detectedBox.y1 - padY) * scaleY));
+    const right = Math.min(video.videoWidth, Math.ceil((detectedBox.x2 + padX) * scaleX));
+    const bottom = Math.min(video.videoHeight, Math.ceil((detectedBox.y2 + padY) * scaleY));
+    sourceWidth = right - sourceX;
+    sourceHeight = bottom - sourceY;
+  } else {
+    sourceX = Math.max(0, Math.floor(cameraGuideBox.left * video.videoWidth));
+    sourceY = Math.max(0, Math.floor(cameraGuideBox.top * video.videoHeight));
+    const right = Math.min(video.videoWidth, Math.ceil(cameraGuideBox.right * video.videoWidth));
+    const bottom = Math.min(video.videoHeight, Math.ceil(cameraGuideBox.bottom * video.videoHeight));
+    sourceWidth = right - sourceX;
+    sourceHeight = bottom - sourceY;
+  }
+
+  if (sourceWidth < 64 || sourceHeight < 24) {
+    showStatus('The green crop frame is too small. Enlarge it around the complete plate.', 'error');
+    return;
+  }
+
   const captureCanvas = document.createElement('canvas');
-  captureCanvas.width = video.videoWidth;
-  captureCanvas.height = video.videoHeight;
+  captureCanvas.width = sourceWidth;
+  captureCanvas.height = sourceHeight;
   const context = captureCanvas.getContext('2d');
   if (!context) {
-    showStatus('The camera photo could not be prepared.', 'error');
+    showStatus('The camera crop could not be prepared.', 'error');
     return;
   }
 
-  context.drawImage(video, 0, 0, captureCanvas.width, captureCanvas.height);
-  const blob = await new Promise((resolve) => captureCanvas.toBlob(resolve, 'image/jpeg', 0.94));
+  context.drawImage(video, sourceX, sourceY, sourceWidth, sourceHeight, 0, 0, sourceWidth, sourceHeight);
+  const blob = await new Promise((resolve) => captureCanvas.toBlob(resolve, 'image/png'));
   if (!blob || blob.size === 0) {
-    showStatus('The camera photo could not be saved. Please capture it again.', 'error');
+    showStatus('The cropped camera image could not be saved. Please capture it again.', 'error');
     return;
   }
 
-  const file = new File([blob], 'live-capture-' + Date.now() + '.jpg', { type: 'image/jpeg' });
+  const file = new File([blob], 'live-capture-' + Date.now() + '.png', { type: 'image/png' });
   await stopLiveCamera();
   handleFile(file);
-  showToast(autoCapture ? 'Plate detected. Reading now…' : 'Photo captured. Reading now…');
-  await recognizePlate();
+  showToast(autoCapture ? 'Plate detected. Reading the original-resolution crop…' : 'Cropped photo captured. Reading now…');
+  await recognizePlate(autoCapture ? captureCanvas : null);
 }
 
 function modelScorePercent(plate) {
@@ -598,7 +732,7 @@ function createPlateCard(plate, index) {
 
   const scoreNote = document.createElement('p');
   scoreNote.className = 'score-note';
-  scoreNote.textContent = 'Estimated from agreement across image variants; not a verified probability.';
+  scoreNote.textContent = 'Mean OCR model score for the decoded characters; not a verified probability.';
   card.append(scoreNote);
 
   if (accuracy !== null && accuracy < 70) {
@@ -658,7 +792,7 @@ function renderResults(data, options = {}) {
   }
 }
 
-async function recognizePlate() {
+async function recognizePlate(preDetectedPlateCrop = null) {
   if (!selectedFile || isProcessing) return;
   if (!modelsReady) {
     const ready = await startModelWarmup();
@@ -672,20 +806,23 @@ async function recognizePlate() {
   showStatus('Scanning…');
 
   try {
-    const { runBrowserAnpr } = await import('./anpr/browser-engine.js');
-    const result = await runBrowserAnpr(
-      fileForRun,
-      (message) => {
-        if (runToken !== activeRunToken) return;
-        $('processingText').textContent = message;
-        showStatus(message);
-      },
-      previewImage,
-      (plate, completed, total) => {
-        if (runToken !== activeRunToken) return;
-        appendProgressResult(plate, total);
-      }
-    );
+    const { runBrowserAnpr, readDetectedPlateCrop } = await import('./anpr/browser-engine.js');
+    const onRecognitionStatus = (message) => {
+      if (runToken !== activeRunToken) return;
+      $('processingText').textContent = message;
+      showStatus(message);
+    };
+    const result = preDetectedPlateCrop
+      ? await readDetectedPlateCrop(preDetectedPlateCrop, onRecognitionStatus)
+      : await runBrowserAnpr(
+          fileForRun,
+          onRecognitionStatus,
+          previewImage,
+          (plate, completed, total) => {
+            if (runToken !== activeRunToken) return;
+            appendProgressResult(plate, total);
+          }
+        );
 
     if (runToken !== activeRunToken) return;
     renderResults(result);
@@ -769,6 +906,12 @@ $('liveBtn').addEventListener('click', () => {
 });
 $('flashBtn').addEventListener('click', toggleCameraLight);
 $('captureBtn').addEventListener('click', captureLivePhoto);
+$('rotateBtn').addEventListener('click', toggleCameraOrientation);
+$('cameraGuide').addEventListener('pointerdown', beginCameraGuideDrag);
+window.addEventListener('pointermove', moveCameraGuideDrag);
+window.addEventListener('pointerup', endCameraGuideDrag);
+window.addEventListener('pointercancel', endCameraGuideDrag);
+screen.orientation?.addEventListener?.('change', updateCameraFrameLayout);
 
 restoreSavedSession();
 startModelWarmup();
