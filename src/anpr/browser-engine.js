@@ -555,7 +555,37 @@ function adaptiveThresholdCanvas(source) {
   return output;
 }
 
-function makePlateDetectorInput(async function detectPlatesSingle(image, onStatus, threshold = 0.42) {
+function makePlateDetectorInput(image) {
+  const size = 512;
+  const ratio = Math.min(size / image.height, size / image.width);
+  const resizedWidth = Math.max(1, Math.round(image.width * ratio));
+  const resizedHeight = Math.max(1, Math.round(image.height * ratio));
+  const padX = (size - resizedWidth) / 2;
+  const padY = (size - resizedHeight) / 2;
+  const letterbox = canvasOf(size, size);
+  const ctx = letterbox.getContext('2d', { willReadFrequently: true });
+  ctx.fillStyle = 'rgb(114,114,114)';
+  ctx.fillRect(0, 0, size, size);
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(image, Math.round(padX), Math.round(padY), resizedWidth, resizedHeight);
+
+  const data = pixelsOf(letterbox).data;
+  const plane = size * size;
+  const tensorData = new Float32Array(plane * 3);
+  for (let i = 0; i < plane; i += 1) {
+    const p = i * 4;
+    tensorData[i] = data[p] / 255;
+    tensorData[plane + i] = data[p + 1] / 255;
+    tensorData[plane * 2 + i] = data[p + 2] / 255;
+  }
+  return {
+    tensor: new ort.Tensor('float32', tensorData, [1, 3, size, size]),
+    ratio, padX, padY
+  };
+}
+
+async function detectPlatesSingle(image, onStatus, threshold = 0.42) {
   const session = await getSession(URLS.detector, 'Plate detector', onStatus);
   const prepared = makePlateDetectorInput(image);
   const outputMap = await session.run({
