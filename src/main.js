@@ -1,4 +1,5 @@
 import './style.css';
+import { canReadDirectPlateCrop, getDetectionCropBounds, getGuideCropBounds } from './anpr/camera-crop.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -604,34 +605,24 @@ async function captureLivePhoto(autoCapture = false, detectedBox = null, detecti
     return;
   }
 
-  let sourceX;
-  let sourceY;
-  let sourceWidth;
-  let sourceHeight;
-  if (detectedBox && detectionFrame?.width && detectionFrame?.height) {
-    const scaleX = video.videoWidth / detectionFrame.width;
-    const scaleY = video.videoHeight / detectionFrame.height;
-    const boxWidth = detectedBox.x2 - detectedBox.x1;
-    const boxHeight = detectedBox.y2 - detectedBox.y1;
-    const padX = boxWidth * 0.08;
-    const padY = boxHeight * 0.16;
-    sourceX = Math.max(0, Math.floor((detectedBox.x1 - padX) * scaleX));
-    sourceY = Math.max(0, Math.floor((detectedBox.y1 - padY) * scaleY));
-    const right = Math.min(video.videoWidth, Math.ceil((detectedBox.x2 + padX) * scaleX));
-    const bottom = Math.min(video.videoHeight, Math.ceil((detectedBox.y2 + padY) * scaleY));
-    sourceWidth = right - sourceX;
-    sourceHeight = bottom - sourceY;
-  } else {
-    sourceX = Math.max(0, Math.floor(cameraGuideBox.left * video.videoWidth));
-    sourceY = Math.max(0, Math.floor(cameraGuideBox.top * video.videoHeight));
-    const right = Math.min(video.videoWidth, Math.ceil(cameraGuideBox.right * video.videoWidth));
-    const bottom = Math.min(video.videoHeight, Math.ceil(cameraGuideBox.bottom * video.videoHeight));
-    sourceWidth = right - sourceX;
-    sourceHeight = bottom - sourceY;
+  const bounds = detectedBox && detectionFrame?.width && detectionFrame?.height
+    ? getDetectionCropBounds(
+        video.videoWidth,
+        video.videoHeight,
+        detectedBox,
+        detectionFrame.width,
+        detectionFrame.height
+      )
+    : getGuideCropBounds(video.videoWidth, video.videoHeight, cameraGuideBox);
+
+  if (!bounds) {
+    showStatus('The camera crop could not be mapped. Reopen the camera and try again.', 'error');
+    return;
   }
 
-  if (sourceWidth < 64 || sourceHeight < 24) {
-    showStatus('The green crop frame is too small. Enlarge it around the complete plate.', 'error');
+  const { x: sourceX, y: sourceY, width: sourceWidth, height: sourceHeight } = bounds;
+  if (sourceWidth < 1 || sourceHeight < 1) {
+    showStatus('The selected camera crop contains no image pixels. Adjust the green corners.', 'error');
     return;
   }
 
@@ -654,8 +645,14 @@ async function captureLivePhoto(autoCapture = false, detectedBox = null, detecti
   const file = new File([blob], 'live-capture-' + Date.now() + '.png', { type: 'image/png' });
   await stopLiveCamera();
   handleFile(file);
-  showToast(autoCapture ? 'Plate detected. Reading the original-resolution crop…' : 'Cropped photo captured. Reading now…');
-  await recognizePlate(autoCapture ? captureCanvas : null);
+  showToast(autoCapture
+    ? 'Plate detected. Reading the original-resolution crop…'
+    : 'Green-frame crop captured. Detecting the plate…');
+
+  const fastReaderCrop = autoCapture && canReadDirectPlateCrop(captureCanvas)
+    ? captureCanvas
+    : null;
+  await recognizePlate(fastReaderCrop, captureCanvas);
 }
 
 function modelScorePercent(plate) {
@@ -792,7 +789,7 @@ function renderResults(data, options = {}) {
   }
 }
 
-async function recognizePlate(preDetectedPlateCrop = null) {
+async function recognizePlate(preDetectedPlateCrop = null, imageOverride = null) {
   if (!selectedFile || isProcessing) return;
   if (!modelsReady) {
     const ready = await startModelWarmup();
@@ -812,17 +809,30 @@ async function recognizePlate(preDetectedPlateCrop = null) {
       $('processingText').textContent = message;
       showStatus(message);
     };
-    const result = preDetectedPlateCrop
-      ? await readDetectedPlateCrop(preDetectedPlateCrop, onRecognitionStatus)
-      : await runBrowserAnpr(
-          fileForRun,
-          onRecognitionStatus,
-          previewImage,
-          (plate, completed, total) => {
-            if (runToken !== activeRunToken) return;
-            appendProgressResult(plate, total);
-          }
-        );
+    const onPlateResult = (plate, completed, total) => {
+      if (runToken !== activeRunToken) return;
+      appendProgressResult(plate, total);
+    };
+
+    let result;
+    if (preDetectedPlateCrop && canReadDirectPlateCrop(preDetectedPlateCrop)) {
+      try {
+        result = await readDetectedPlateCrop(preDetectedPlateCrop, onRecognitionStatus);
+      } catch (error) {
+        if (!/cropped camera image is too small to recognize/i.test(String(error?.message || ''))) {
+          throw error;
+        }
+        showStatus('Using full plate detection on the captured camera crop…');
+        result = await runBrowserAnpr(fileForRun, onRecognitionStatus, imageOverride || previewImage, onPlateResult);
+      }
+    } else {
+      result = await runBrowserAnpr(
+        fileForRun,
+        onRecognitionStatus,
+        imageOverride || previewImage,
+        onPlateResult
+      );
+    }
 
     if (runToken !== activeRunToken) return;
     renderResults(result);
@@ -905,7 +915,7 @@ $('liveBtn').addEventListener('click', () => {
   }
 });
 $('flashBtn').addEventListener('click', toggleCameraLight);
-$('captureBtn').addEventListener('click', captureLivePhoto);
+$('captureBtn').addEventListener('click', () => captureLivePhoto(false));
 $('rotateBtn').addEventListener('click', toggleCameraOrientation);
 $('cameraGuide').addEventListener('pointerdown', beginCameraGuideDrag);
 window.addEventListener('pointermove', moveCameraGuideDrag);

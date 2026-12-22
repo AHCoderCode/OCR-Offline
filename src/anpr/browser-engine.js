@@ -6,6 +6,7 @@ import { parse as parseYaml } from 'yaml';
 import { aggregatePlateReadings } from './recognition-quality.js';
 import { estimateTextSkewDegrees, estimatePlateSurfaceGeometry } from './image-geometry.js';
 import { decodePlateCandidates } from './sequence-decoder.js';
+import { overlapsSamePlateRegion } from './detection-geometry.js';
 
 const BASE_URL = import.meta.env.BASE_URL || './';
 const localAsset = (path) => new URL(BASE_URL + path, window.location.href).toString();
@@ -619,7 +620,7 @@ function suppressDuplicateDetections(candidates) {
   const accepted = [];
   const byScore = [...candidates].sort((a, b) => b.detection_score - a.detection_score);
   for (const candidate of byScore) {
-    if (accepted.some((other) => iou(other.box, candidate.box) >= 0.38)) continue;
+    if (accepted.some((other) => overlapsSamePlateRegion(other.box, candidate.box))) continue;
     accepted.push(candidate);
   }
   return accepted.sort((a, b) => a.box.y1 - b.box.y1 || a.box.x1 - b.box.x1);
@@ -1026,7 +1027,7 @@ function iou(a, b) {
 function mergePasses(first, second) {
   const merged = [...first];
   for (const candidate of second) {
-    const match = merged.find((item) => iou(item.box, candidate.box) > 0.45);
+    const match = merged.find((item) => overlapsSamePlateRegion(item.box, candidate.box));
     if (!match) {
       merged.push(candidate);
     } else if ((candidate.character_score || 0) > (match.character_score || 0)) {
