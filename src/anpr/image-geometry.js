@@ -89,11 +89,45 @@ export function estimateTextSkewDegrees(rgba, width, height) {
 function isWhitePlatePixel(red, green, blue) {
   const maximum = Math.max(red, green, blue);
   const minimum = Math.min(red, green, blue);
-  return maximum > 158 && maximum - minimum < 88;
+  return red > 205 && green > 200 && blue > 195 &&
+    maximum > 218 && maximum - minimum < 76;
 }
 function isYellowPlatePixel(red, green, blue) {
-  return red > 112 && green > 66 && blue < 160 &&
-    red - green > 22 && green - blue > 38 && red - blue > 92;
+  return red > 140 && green > 85 && blue < 130 &&
+    red - green > 25 && green - blue > 40 && red - blue > 85;
+}
+
+function dilateBinaryMask(source, width, height, radius) {
+  if (radius <= 0) return source;
+  const horizontal = new Uint8Array(source.length);
+  const output = new Uint8Array(source.length);
+
+  for (let y = 0; y < height; y += 1) {
+    const row = y * width;
+    let count = 0;
+    for (let x = 0; x <= Math.min(width - 1, radius); x += 1) count += source[row + x];
+    for (let x = 0; x < width; x += 1) {
+      horizontal[row + x] = count > 0 ? 1 : 0;
+      const leaving = x - radius;
+      const entering = x + radius + 1;
+      if (leaving >= 0) count -= source[row + leaving];
+      if (entering < width) count += source[row + entering];
+    }
+  }
+
+  for (let x = 0; x < width; x += 1) {
+    let count = 0;
+    for (let y = 0; y <= Math.min(height - 1, radius); y += 1) count += horizontal[y * width + x];
+    for (let y = 0; y < height; y += 1) {
+      output[y * width + x] = count > 0 ? 1 : 0;
+      const leaving = y - radius;
+      const entering = y + radius + 1;
+      if (leaving >= 0) count -= horizontal[leaving * width + x];
+      if (entering < height) count += horizontal[entering * width + x];
+    }
+  }
+
+  return output;
 }
 function convexHull(points) {
   if (points.length <= 3) return points;
@@ -161,8 +195,8 @@ export function estimatePlateSurfaceGeometry(rgba, width, height, detectionBox) 
   const gridWidth = Math.ceil(width / sampleStep);
   const gridHeight = Math.ceil(height / sampleStep);
   const gridSize = gridWidth * gridHeight;
-  const searchPadX = boxWidth * 0.28;
-  const searchPadY = boxHeight * 0.28;
+  const searchPadX = Math.max(boxWidth * 2.4, boxHeight * 3.2);
+  const searchPadY = Math.max(boxHeight * 1.4, boxWidth * 0.42);
   const search = {
     x1: Math.max(0, detectionBox.x1 - searchPadX),
     y1: Math.max(0, detectionBox.y1 - searchPadY),
@@ -189,8 +223,10 @@ export function estimatePlateSurfaceGeometry(rgba, width, height, detectionBox) 
   const mask = new Uint8Array(gridSize);
   for (let gy = 0; gy < gridHeight; gy += 1) {
     const y = Math.min(height - 1, Math.floor((gy + 0.5) * sampleStep));
+    if (y < search.y1 || y >= search.y2) continue;
     for (let gx = 0; gx < gridWidth; gx += 1) {
       const x = Math.min(width - 1, Math.floor((gx + 0.5) * sampleStep));
+      if (x < search.x1 || x >= search.x2) continue;
       const o = (y * width + x) * 4;
       const match = mode === 'white'
         ? isWhitePlatePixel(rgba[o], rgba[o+1], rgba[o+2])
@@ -199,11 +235,16 @@ export function estimatePlateSurfaceGeometry(rgba, width, height, detectionBox) 
     }
   }
 
+  const closingRadius = Math.max(
+    2,
+    Math.min(22, Math.round(Math.min(boxWidth, boxHeight) * 0.12 / sampleStep))
+  );
+  const connectedMask = dilateBinaryMask(mask, gridWidth, gridHeight, closingRadius);
   const labels = new Uint32Array(gridSize);
   const queue = new Int32Array(gridSize);
   let nextLabel = 0, bestLabel = 0, bestOverlap = 0, bestArea = 0;
   for (let seed = 0; seed < gridSize; seed += 1) {
-    if (!mask[seed] || labels[seed]) continue;
+    if (!connectedMask[seed] || labels[seed]) continue;
     nextLabel += 1;
     let head = 0, tail = 0, overlap = 0;
     queue[tail++] = seed;
@@ -218,7 +259,7 @@ export function estimatePlateSurfaceGeometry(rgba, width, height, detectionBox) 
       for (let ny = Math.max(0, gy-1); ny <= Math.min(gridHeight-1, gy+1); ny += 1) {
         for (let nx = Math.max(0, gx-1); nx <= Math.min(gridWidth-1, gx+1); nx += 1) {
           const neighbor = ny * gridWidth + nx;
-          if (mask[neighbor] && !labels[neighbor]) {
+          if (connectedMask[neighbor] && !labels[neighbor]) {
             labels[neighbor] = nextLabel;
             queue[tail++] = neighbor;
           }
@@ -259,8 +300,8 @@ export function estimatePlateSurfaceGeometry(rgba, width, height, detectionBox) 
   const centerY = (detectionBox.y1 + detectionBox.y2) / 2;
   const centerU = centerX * rect.ux + centerY * rect.uy;
   const centerV = centerX * rect.vx + centerY * rect.vy;
-  if (centerU < rect.minU - rect.width*0.18 || centerU > rect.maxU + rect.width*0.18 ||
-      centerV < rect.minV - rect.height*0.5 || centerV > rect.maxV + rect.height*0.5) return null;
+  if (centerU < rect.minU - rect.width*0.62 || centerU > rect.maxU + rect.width*0.62 ||
+      centerV < rect.minV - rect.height*1.15 || centerV > rect.maxV + rect.height*1.15) return null;
 
   const detCorners = [
     [detectionBox.x1,detectionBox.y1],[detectionBox.x2,detectionBox.y1],
@@ -270,8 +311,8 @@ export function estimatePlateSurfaceGeometry(rgba, width, height, detectionBox) 
   const vs = detCorners.map(([x,y]) => x*rect.vx+y*rect.vy);
   const detWidth = Math.max(...us)-Math.min(...us);
   const detHeight = Math.max(...vs)-Math.min(...vs);
-  if (rect.width < detWidth*0.92 || rect.height < detHeight*0.72 ||
-      rect.width > detWidth*4.8 || rect.height > detHeight*4.5) return null;
+  if (rect.width < detWidth*0.35 || rect.height < detHeight*0.30 ||
+      rect.width > detWidth*10 || rect.height > detHeight*9) return null;
 
   const padU = rect.width*0.025;
   const padV = rect.height*0.07;

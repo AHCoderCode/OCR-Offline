@@ -1062,11 +1062,19 @@ async function readPlateRobust(crop, config, onStatus, validateAlignment = false
   const readings = [await readPlate(crop, config, onStatus)];
   const first = readings[0];
   const normalized = String(first.text || '').replace(/[^A-Z0-9]/gi, '');
+  const initialScore = Number(first.character_score) || 0;
 
-  if (validateAlignment || normalized.length < 4 || Number(first.character_score) < 0.86) {
-    onStatus?.('Comparing aligned plate readings…');
+  if (validateAlignment || normalized.length < 5 || initialScore < 0.86) {
+    onStatus?.('Comparing plate contrast and character-edge readings…');
     readings.push(await readPlate(enhancedCanvas(crop), config, onStatus));
     if (validateAlignment) readings.push(await readPlate(sharpenedCanvas(crop), config, onStatus));
+  }
+
+  const provisional = aggregatePlateReadings(readings);
+  const provisionalText = String(provisional.text || '').replace(/[^A-Z0-9]/gi, '');
+  if (validateAlignment && (provisionalText.length < 5 || provisional.character_score < 0.62)) {
+    onStatus?.('Checking a locally thresholded plate image…');
+    readings.push(await readPlate(adaptiveThresholdCanvas(crop), config, onStatus));
   }
 
   const skewDegrees = estimateTextSkewDegrees(pixelsOf(crop).data, crop.width, crop.height);
