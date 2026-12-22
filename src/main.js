@@ -272,7 +272,7 @@ function handleFile(file) {
 function modelScorePercent(plate) {
   const value = typeof plate.character_score === 'number' && Number.isFinite(plate.character_score)
     ? plate.character_score
-    : plate.detection_score;
+    : null;
   if (typeof value !== 'number' || !Number.isFinite(value)) return null;
   return Math.round(Math.max(0, Math.min(1, value)) * 100);
 }
@@ -318,7 +318,7 @@ function createPlateCard(plate, index) {
 
   const label = document.createElement('span');
   label.className = 'score-label';
-  label.textContent = 'MODEL SCORE';
+  label.textContent = 'READING RELIABILITY · EST.';
 
   const value = document.createElement('strong');
   value.className = 'score-value';
@@ -341,10 +341,15 @@ function createPlateCard(plate, index) {
   scorePanel.append(scoreHeader, track);
   card.append(identity, scorePanel);
 
+  const scoreNote = document.createElement('p');
+  scoreNote.className = 'score-note';
+  scoreNote.textContent = 'Estimated from agreement across image variants; not a verified probability.';
+  card.append(scoreNote);
+
   if (accuracy !== null && accuracy < 70) {
     const warning = document.createElement('p');
     warning.className = 'confidence-warning';
-    warning.textContent = 'Low confidence — check this reading manually.';
+    warning.textContent = 'Uncertain reading — verify every character against the original image.';
     card.append(warning);
   }
 

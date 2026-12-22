@@ -3,6 +3,7 @@ import { Capacitor, registerPlugin } from '@capacitor/core';
 
 const NativeImageDecoder = registerPlugin('NativeImageDecoder');
 import { parse as parseYaml } from 'yaml';
+import { aggregatePlateReadings } from './recognition-quality.js';
 
 const BASE_URL = import.meta.env.BASE_URL || './';
 const localAsset = (path) => new URL(BASE_URL + path, window.location.href).toString();
@@ -473,37 +474,88 @@ function enhancedCanvas(source) {
   return canvas;
 }
 
-function makePlateDetectorInput(image) {
-  const size = 512;
-  const ratio = Math.min(size / image.height, size / image.width);
-  const resizedWidth = Math.max(1, Math.round(image.width * ratio));
-  const resizedHeight = Math.max(1, Math.round(image.height * ratio));
-  const padX = (size - resizedWidth) / 2;
-  const padY = (size - resizedHeight) / 2;
-  const letterbox = canvasOf(size, size);
-  const ctx = letterbox.getContext('2d', { willReadFrequently: true });
-  ctx.fillStyle = 'rgb(114,114,114)';
-  ctx.fillRect(0, 0, size, size);
-  ctx.imageSmoothingEnabled = true;
-  ctx.imageSmoothingQuality = 'high';
-  ctx.drawImage(image, Math.round(padX), Math.round(padY), resizedWidth, resizedHeight);
+function sharpenedCanvas(source) {
+  const blurred = canvasOf(source.width, source.height);
+  const blurContext = blurred.getContext('2d', { willReadFrequently: true });
+  blurContext.filter = 'blur(1px)';
+  blurContext.drawImage(source, 0, 0);
+  blurContext.filter = 'none';
 
-  const data = pixelsOf(letterbox).data;
-  const plane = size * size;
-  const tensorData = new Float32Array(plane * 3);
-  for (let i = 0; i < plane; i += 1) {
-    const p = i * 4;
-    tensorData[i] = data[p] / 255;
-    tensorData[plane + i] = data[p + 1] / 255;
-    tensorData[plane * 2 + i] = data[p + 2] / 255;
+  const original = pixelsOf(source).data;
+  const soft = pixelsOf(blurred).data;
+  const output = canvasOf(source.width, source.height);
+  const outputContext = output.getContext('2d', { willReadFrequently: true });
+  const image = outputContext.createImageData(source.width, source.height);
+
+  for (let index = 0; index < original.length; index += 4) {
+    for (let channel = 0; channel < 3; channel += 1) {
+      image.data[index + channel] = Math.max(0, Math.min(255,
+        Math.round(original[index + channel] * 1.45 - soft[index + channel] * 0.45)
+      ));
+    }
+    image.data[index + 3] = original[index + 3];
   }
-  return {
-    tensor: new ort.Tensor('float32', tensorData, [1, 3, size, size]),
-    ratio, padX, padY
-  };
+
+  outputContext.putImageData(image, 0, 0);
+  return output;
 }
 
-async function detectPlatesSingle(image, onStatus, threshold = 0.42) {
+function adaptiveThresholdCanvas(source) {
+  const width = source.width;
+  const height = source.height;
+  const sourcePixels = pixelsOf(source).data;
+  const gray = new Uint8Array(width * height);
+  const integral = new Uint32Array((width + 1) * (height + 1));
+
+  for (let y = 0; y < height; y += 1) {
+    let rowSum = 0;
+    for (let x = 0; x < width; x += 1) {
+      const pixel = (y * width + x) * 4;
+      const value = Math.round(
+        sourcePixels[pixel] * 0.299 +
+        sourcePixels[pixel + 1] * 0.587 +
+        sourcePixels[pixel + 2] * 0.114
+      );
+      gray[y * width + x] = value;
+      rowSum += value;
+      integral[(y + 1) * (width + 1) + x + 1] =
+        integral[y * (width + 1) + x + 1] + rowSum;
+    }
+  }
+
+  const radius = Math.max(5, Math.round(Math.min(width, height) * 0.10));
+  const output = canvasOf(width, height);
+  const context = output.getContext('2d', { willReadFrequently: true });
+  const image = context.createImageData(width, height);
+
+  for (let y = 0; y < height; y += 1) {
+    const top = Math.max(0, y - radius);
+    const bottom = Math.min(height - 1, y + radius);
+    for (let x = 0; x < width; x += 1) {
+      const left = Math.max(0, x - radius);
+      const right = Math.min(width - 1, x + radius);
+      const stride = width + 1;
+      const sum =
+        integral[(bottom + 1) * stride + right + 1] -
+        integral[top * stride + right + 1] -
+        integral[(bottom + 1) * stride + left] +
+        integral[top * stride + left];
+      const area = (right - left + 1) * (bottom - top + 1);
+      const threshold = sum / area - 7;
+      const value = gray[y * width + x] < threshold ? 0 : 255;
+      const offset = (y * width + x) * 4;
+      image.data[offset] = value;
+      image.data[offset + 1] = value;
+      image.data[offset + 2] = value;
+      image.data[offset + 3] = 255;
+    }
+  }
+
+  context.putImageData(image, 0, 0);
+  return output;
+}
+
+function makePlateDetectorInput(async function detectPlatesSingle(image, onStatus, threshold = 0.42) {
   const session = await getSession(URLS.detector, 'Plate detector', onStatus);
   const prepared = makePlateDetectorInput(image);
   const outputMap = await session.run({
@@ -861,22 +913,60 @@ function decodePlate(outputs, config, session) {
 
   const chars = [];
   const scores = [];
+  const padChar = String(config.pad_char || '');
+
   for (let slot = 0; slot < slots; slot += 1) {
+    const offset = slot * vocab;
+    let maximum = -Infinity;
+    let minimum = Infinity;
+    let sum = 0;
+
+    for (let j = 0; j < vocab; j += 1) {
+      const value = Number(data[offset + j]);
+      maximum = Math.max(maximum, value);
+      minimum = Math.min(minimum, value);
+      sum += value;
+    }
+
+    const looksLikeProbabilities =
+      minimum >= 0 &&
+      maximum <= 1.001 &&
+      sum >= 0.85 &&
+      sum <= 1.15;
+
     let bestIndex = 0;
     let best = -Infinity;
-    for (let j = 0; j < vocab; j += 1) {
-      const value = Number(data[slot * vocab + j]);
-      if (value > best) {
-        best = value;
-        bestIndex = j;
+
+    if (looksLikeProbabilities) {
+      for (let j = 0; j < vocab; j += 1) {
+        const value = Number(data[offset + j]);
+        if (value > best) {
+          best = value;
+          bestIndex = j;
+        }
+      }
+    } else {
+      let denominator = 0;
+      for (let j = 0; j < vocab; j += 1) {
+        denominator += Math.exp(Number(data[offset + j]) - maximum);
+      }
+      for (let j = 0; j < vocab; j += 1) {
+        const probability = Math.exp(Number(data[offset + j]) - maximum) / denominator;
+        if (probability > best) {
+          best = probability;
+          bestIndex = j;
+        }
       }
     }
-    chars.push(alphabet[bestIndex]);
-    scores.push(Math.max(0, Math.min(1, best)));
+
+    const character = String(alphabet[bestIndex] ?? '');
+    chars.push(character);
+    if (!padChar || character !== padChar) {
+      scores.push(Math.max(0, Math.min(1, best)));
+    }
   }
 
   let text = chars.join('');
-  const padChar = String(config.pad_char || '');
   if (padChar) {
     while (text.endsWith(padChar)) text = text.slice(0, -padChar.length);
   }
@@ -887,7 +977,7 @@ function decodePlate(outputs, config, session) {
   };
 }
 
-async function readPlate(crop, config, onStatus) {
+async function readPlate(async function readPlate(crop, config, onStatus) {
   const session = await getSession(URLS.plateModel, 'Plate character recognition', onStatus);
   const tensor = makePlateOcrInput(crop, config);
   const outputs = await session.run({ [session.inputNames[0]]: tensor });
@@ -922,26 +1012,42 @@ function mergePasses(first, second) {
 }
 
 async function readPlateRobust(crop, config, onStatus) {
-  let best = await readPlate(crop, config, onStatus);
-  if (Number.isFinite(best.character_score) && best.character_score >= 0.78) return best;
+  const enhanced = enhancedCanvas(crop);
+  const attempts = [
+    { name: 'original', canvas: crop },
+    { name: 'contrast', canvas: enhanced },
+    { name: 'sharpened', canvas: sharpenedCanvas(crop) },
+    { name: 'local-threshold', canvas: adaptiveThresholdCanvas(crop) },
+    { name: 'rotate-minus-30', canvas: deskewLabelCrop(enhanced, -30) },
+    { name: 'rotate-minus-18', canvas: deskewLabelCrop(enhanced, -18) },
+    { name: 'rotate-minus-8', canvas: deskewLabelCrop(crop, -8) },
+    { name: 'rotate-plus-8', canvas: deskewLabelCrop(crop, 8) },
+    { name: 'rotate-plus-18', canvas: deskewLabelCrop(enhanced, 18) },
+    { name: 'rotate-plus-30', canvas: deskewLabelCrop(enhanced, 30) }
+  ];
 
-  const enhancedCrop = enhancedCanvas(crop);
-  const enhanced = await readPlate(enhancedCrop, config, onStatus);
-  if ((enhanced.character_score || 0) > (best.character_score || 0)) best = enhanced;
-  if ((best.character_score || 0) >= 0.76) return best;
+  const readings = [];
+  let firstError = null;
 
-  const angleCandidates = [-30, -25, -20, -15, -10, -6, 6, 10, 15, 20, 25, 30];
-  for (const degrees of angleCandidates) {
-    const source = Math.abs(degrees) >= 20 ? enhancedCrop : crop;
-    const candidate = await readPlate(deskewLabelCrop(source, degrees), config, onStatus);
-    if ((candidate.character_score || 0) > (best.character_score || 0)) best = candidate;
-    if ((best.character_score || 0) >= 0.76) break;
+  for (let index = 0; index < attempts.length; index += 1) {
+    const attempt = attempts[index];
+    onStatus?.('Comparing plate image variants ' + (index + 1) + ' of ' + attempts.length + '…');
+    try {
+      readings.push(await readPlate(attempt.canvas, config, onStatus));
+    } catch (error) {
+      if (!firstError) firstError = error;
+      readings.push({ text: '', character_score: null });
+    }
   }
 
-  return best;
+  if (!readings.some((item) => item.text)) {
+    throw firstError || new Error('The plate reader could not produce a usable reading.');
+  }
+
+  return aggregatePlateReadings(readings);
 }
 
-function expandPlateBox(box, imageWidth, imageHeight) {
+function expandPlateBox(function expandPlateBox(box, imageWidth, imageHeight) {
   const width = Math.max(1, box.x2 - box.x1);
   const height = Math.max(1, box.y2 - box.y1);
   const horizontalPadding = Math.max(2, width * 0.07);

@@ -450,3 +450,5 @@ body { background: #050505; }
   font-weight: 650;
   line-height: 1.5;
 }
+
+.score-note{margin:0;color:#87928a;font-size:10px;line-height:1.45;text-align:center}

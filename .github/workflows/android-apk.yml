@@ -38,6 +38,9 @@ jobs:
       - name: Download and bundle offline OCR models
         run: npm run offline:assets
 
+      - name: Test recognition quality logic
+        run: npm test
+
       - name: Build web app
         run: npm run build
 

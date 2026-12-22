@@ -10,7 +10,8 @@
     "offline:assets": "node scripts/download-offline-assets.mjs",
     "build:offline": "npm run offline:assets && npm run build",
     "android:add": "cap add android",
-    "android:sync": "cap sync android"
+    "android:sync": "cap sync android",
+    "test": "node --test"
   },
   "dependencies": {
     "@capacitor/android": "^8.0.0",
