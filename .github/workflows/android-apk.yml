@@ -57,7 +57,16 @@ jobs:
         run: |
           chmod +x android/gradlew
           cd android
-          ./gradlew --no-daemon assembleDebug
+          for attempt in 1 2 3; do
+            if ./gradlew --no-daemon assembleDebug; then
+              break
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              exit 1
+            fi
+            echo "Gradle dependency request failed; retrying in 20 seconds (attempt $((attempt + 1))/3)."
+            sleep 20
+          done
           mkdir -p ../build
           cp app/build/outputs/apk/debug/app-debug.apk ../build/OCR-Offline.apk
           unzip -Z1 ../build/OCR-Offline.apk | tee ../build/apk-files.txt
