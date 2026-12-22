@@ -1,4 +1,4 @@
-import * as ort from 'onnxruntime-web';
+import * as ort from 'onnxruntime-web/wasm';
 import { Capacitor, registerPlugin } from '@capacitor/core';
 
 const NativeImageDecoder = registerPlugin('NativeImageDecoder');
@@ -30,13 +30,22 @@ let ortReady = false;
 function configureRuntime() {
   if (ortReady) return;
   ort.env.logLevel = 'error';
-  const cores = Number(navigator.hardwareConcurrency || 1);
-  ort.env.wasm.numThreads = window.crossOriginIsolated
-    ? Math.max(1, Math.min(2, cores))
-    : 1;
-  ort.env.wasm.proxy = typeof Worker !== 'undefined' && typeof URL.createObjectURL === 'function';
-  ort.env.wasm.wasmPaths = new URL(BASE_URL + 'wasm/', window.location.href).toString();
+  ort.env.wasm.numThreads = 1;
+  ort.env.wasm.proxy = false;
+
+  const wasmDirectory = new URL(BASE_URL + 'wasm/', window.location.href);
+  ort.env.wasm.wasmPaths = {
+    wasm: new URL('ort-wasm-simd-threaded.wasm', wasmDirectory).toString(),
+    mjs: new URL('ort-wasm-simd-threaded.mjs', wasmDirectory).toString()
+  };
   ortReady = true;
+}
+
+function readableRuntimeError(error) {
+  if (error instanceof Error && error.message) return error.message;
+  if (error && typeof error.message === 'string' && error.message) return error.message;
+  if (error && typeof error.type === 'string') return 'Runtime worker error: ' + error.type;
+  return String(error || 'Unknown WebAssembly runtime error');
 }
 
 function openDb() {
@@ -233,6 +242,13 @@ async function getSession(url, label, onStatus) {
     return await pending;
   } catch (error) {
     sessions.delete(url);
+    const detail = readableRuntimeError(error);
+    if (/wasm|backend|runtime|worker/i.test(detail)) {
+      throw new Error(
+        'The offline ONNX runtime could not start. The APK must contain matching ort-wasm-simd-threaded.mjs and ort-wasm-simd-threaded.wasm files in its wasm folder. ' +
+        'Runtime detail: ' + detail
+      );
+    }
     throw error;
   }
 }
@@ -314,6 +330,25 @@ function readFileAsBase64(file) {
   });
 }
 
+function imageMimeType(file) {
+  if (file.type && file.type.startsWith('image/')) return file.type;
+  const extension = String(file.name || '').split('.').pop().toLowerCase();
+  const known = {
+    jpg: 'image/jpeg',
+    jpeg: 'image/jpeg',
+    png: 'image/png',
+    webp: 'image/webp',
+    gif: 'image/gif',
+    bmp: 'image/bmp',
+    tif: 'image/tiff',
+    tiff: 'image/tiff',
+    heic: 'image/heic',
+    heif: 'image/heif',
+    avif: 'image/avif'
+  };
+  return known[extension] || 'application/octet-stream';
+}
+
 async function loadImageSource(blob) {
   if (typeof createImageBitmap === 'function') {
     try {
@@ -327,7 +362,7 @@ async function loadImageSource(blob) {
     return await new Promise((resolve, reject) => {
       const image = new Image();
       image.onload = () => resolve(image);
-      image.onerror = () => reject(new Error('No available image decoder could open this file.'));
+      image.onerror = () => reject(new Error('The browser image decoder could not open this file.'));
       image.src = objectUrl;
     });
   } finally {
@@ -335,35 +370,47 @@ async function loadImageSource(blob) {
   }
 }
 
+async function loadNativeImageSource(file) {
+  const decoded = await NativeImageDecoder.decode({
+    base64: await readFileAsBase64(file)
+  });
+  if (!decoded?.base64) throw new Error('Android returned an empty decoded image.');
+
+  const binary = atob(decoded.base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index += 1) {
+    bytes[index] = binary.charCodeAt(index);
+  }
+  return loadImageSource(new Blob([bytes], { type: decoded.mimeType || 'image/jpeg' }));
+}
+
 async function fileToCanvas(file) {
   let source = null;
+  let browserError = null;
+  let nativeError = null;
 
-  if (Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android') {
+  const browserBlob = new Blob([file], { type: imageMimeType(file) });
+  try {
+    source = await loadImageSource(browserBlob);
+  } catch (error) {
+    browserError = error;
+  }
+
+  if (!source && Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android') {
     try {
-      const decoded = await NativeImageDecoder.decode({
-        base64: await readFileAsBase64(file)
-      });
-      if (decoded?.base64) {
-        const binary = atob(decoded.base64);
-        const bytes = new Uint8Array(binary.length);
-        for (let index = 0; index < binary.length; index += 1) {
-          bytes[index] = binary.charCodeAt(index);
-        }
-        source = await loadImageSource(new Blob([bytes], { type: 'image/jpeg' }));
-      }
+      source = await loadNativeImageSource(file);
     } catch (error) {
-      console.warn('Android native image decoding failed; trying WebView decoders.', error);
+      nativeError = error;
+      console.warn('Android native image decoding failed.', error);
     }
   }
 
   if (!source) {
-    try {
-      source = await loadImageSource(file);
-    } catch (error) {
-      throw new Error(
-        'This file could not be decoded as an image on this device. Try a supported photo format such as JPG, PNG, GIF, BMP, WebP or HEIC.'
-      );
-    }
+    const details = [browserError?.message, nativeError?.message].filter(Boolean).join(' ');
+    throw new Error(
+      'This image could not be decoded. WebP, JPG, PNG, GIF and BMP are tried in the browser first; Android then tries its native decoder for additional formats. ' +
+      (details || 'The file may be damaged or use an unsupported image encoding.')
+    );
   }
 
   try {

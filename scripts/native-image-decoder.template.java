@@ -51,9 +51,7 @@ public class NativeImageDecoderPlugin extends Plugin {
                 try {
                     bitmap = decodeWithBitmapFactory(input);
                 } catch (Exception fallbackError) {
-                    if (imageDecoderError != null) {
-                        fallbackError.addSuppressed(imageDecoderError);
-                    }
+                    if (imageDecoderError != null) fallbackError.addSuppressed(imageDecoderError);
                     throw fallbackError;
                 }
             }

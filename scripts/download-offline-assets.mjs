@@ -1,4 +1,4 @@
-import { copyFile, mkdir, readdir, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { join, resolve } from 'node:path';
 
@@ -62,13 +62,21 @@ async function downloadAsset(asset) {
 for (const asset of assets) await downloadAsset(asset);
 
 const runtimeDist = resolve('node_modules/onnxruntime-web/dist');
-const runtimeFiles = (await readdir(runtimeDist)).filter((name) =>
-  name.startsWith('ort-wasm') && /\.(wasm|mjs|js)$/.test(name)
-);
-if (!runtimeFiles.some((name) => name.endsWith('.wasm'))) {
-  throw new Error('ONNX Runtime WebAssembly binaries were not found in node_modules.');
+const requiredRuntimeFiles = [
+  'ort-wasm-simd-threaded.mjs',
+  'ort-wasm-simd-threaded.wasm'
+];
+for (const name of requiredRuntimeFiles) {
+  const source = join(runtimeDist, name);
+  const target = join(wasmDir, name);
+  const bytes = await readFile(source);
+  if (bytes.length < 1024) {
+    throw new Error(`ONNX Runtime asset ${name} is unexpectedly small.`);
+  }
+  if (name.endsWith('.wasm') && !(bytes[0] === 0x00 && bytes[1] === 0x61 && bytes[2] === 0x73 && bytes[3] === 0x6d)) {
+    throw new Error(`ONNX Runtime asset ${name} is not a valid WebAssembly binary.`);
+  }
+  await copyFile(source, target);
+  console.log(`Verified and bundled ${name}: ${bytes.length.toLocaleString()} bytes`);
 }
-for (const name of runtimeFiles) {
-  await copyFile(join(runtimeDist, name), join(wasmDir, name));
-}
-console.log(`Prepared ${runtimeFiles.length} ONNX Runtime WebAssembly files.`);
+console.log('ONNX Runtime WASM assets are present and valid.');
