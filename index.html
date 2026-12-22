@@ -63,15 +63,20 @@
           </button>
 
           <section id="cameraStage" class="camera-stage hidden" aria-label="Live camera">
-            <div class="camera-frame">
+            <div id="cameraFrame" class="camera-frame">
               <video id="cameraVideo" autoplay playsinline muted></video>
-              <span class="camera-guide" aria-hidden="true"></span>
+              <div id="cameraGuide" class="camera-guide" aria-label="Adjustable number plate crop area">
+                <span class="camera-handle top-left" data-corner="top-left" aria-label="Adjust top left crop corner"></span>
+                <span class="camera-handle top-right" data-corner="top-right" aria-label="Adjust top right crop corner"></span>
+                <span class="camera-handle bottom-left" data-corner="bottom-left" aria-label="Adjust bottom left crop corner"></span>
+                <span class="camera-handle bottom-right" data-corner="bottom-right" aria-label="Adjust bottom right crop corner"></span>
+              </div>
             </div>
-            <p id="cameraHint" class="camera-hint">Position the complete number plate inside the frame.</p>
+            <p id="cameraHint" class="camera-hint">Drag the green corners around the complete plate. Auto capture crops only the detected plate.</p>
             <div class="camera-controls">
               <button id="flashBtn" class="camera-control" type="button" disabled>Light unavailable</button>
+              <button id="rotateBtn" class="camera-control" type="button">Rotate view</button>
               <button id="captureBtn" class="camera-capture" type="button">Capture &amp; detect</button>
-              
             </div>
           </section>
 
