@@ -377,7 +377,7 @@ function renderResults(data, options = {}) {
     $('emptyState').querySelector('strong').textContent = 'No number plate detected';
     setResultSummary('No visible plate found');
     $('emptyState').querySelector('span').textContent =
-      "This image doesn't appear to contain a visible number plate. A distant, angled or blurry plate may still be missed.";
+      "This image is not a number plate.";
     showStatus('No number plate was detected in this image.', 'error');
     $('copyBtn').disabled = true;
     drawPreview([]);
