@@ -697,18 +697,23 @@ async function detectPlates(image, onStatus) {
 
   onStatus?.('Scanning the full image…');
   const full = await detectPlatesSingle(image, onStatus, 0.30);
-  const megapixels = (image.width * image.height) / 1_000_000;
-
-  if (megapixels < 0.85 || image.width < 640 || image.height < 420) {
-    return suppressDuplicateDetections(full);
+  const primaryDetections = suppressDuplicateDetections(full);
+  if (primaryDetections.length) {
+    onStatus?.('Found ' + primaryDetections.length + ' plate candidates. Reading each plate…');
+    return primaryDetections;
   }
 
-  onStatus?.('Checking four overlapping high-detail regions…');
+  const megapixels = (image.width * image.height) / 1_000_000;
+  if (megapixels < 0.85 || image.width < 640 || image.height < 420) {
+    return primaryDetections;
+  }
+
+  onStatus?.('Checking additional regions for small or angled plates…');
   const tileWidth = Math.max(1, Math.ceil(image.width * 0.70));
   const tileHeight = Math.max(1, Math.ceil(image.height * 0.70));
   const lefts = tileStarts(image.width, tileWidth);
   const tops = tileStarts(image.height, tileHeight);
-  const combined = [...full];
+  const combined = [];
   const totalRegions = lefts.length * tops.length;
   let regionNumber = 0;
 

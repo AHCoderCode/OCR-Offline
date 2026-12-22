@@ -266,7 +266,23 @@ button { -webkit-tap-highlight-color: transparent; }
 .empty-art span:nth-child(2) { height: 38px; opacity: .95; }
 .empty-art span:nth-child(3) { height: 18px; }
 .empty-state strong { color: #cbd3ce; font-size: 12px; font-weight: 650; }
-.empty-state > span { display: block; max-width: 250px; margin-top: 7px; padding: 0 15px; color: var(--muted); font-size: 11px; line-height: 1.5; text-align: center; }
+.empty-state > span {
+  display: block;
+  flex: 0 1 auto;
+  width: min(calc(100% - 32px), 340px);
+  max-width: none;
+  min-width: 0;
+  margin-top: 8px;
+  padding: 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.55;
+  text-align: center;
+  white-space: normal;
+  word-break: normal;
+  overflow-wrap: normal;
+  hyphens: none;
+}
 .plate-results { display: grid; gap: 12px; }
 .plate-card {
   display: grid;
@@ -424,4 +440,29 @@ body { background: #050505; }
 }
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
+}
+
+
+/* No-plate state: predictable readable wrapping on narrow WebViews */
+.empty-state {
+  width: 100%;
+  min-width: 0;
+  padding: 28px 12px;
+}
+.empty-state strong {
+  max-width: calc(100% - 24px);
+  text-align: center;
+  line-height: 1.35;
+}
+.empty-state > span {
+  width: min(100%, 340px);
+  white-space: normal;
+  word-spacing: normal;
+  letter-spacing: normal;
+  overflow-wrap: break-word;
+  text-wrap: pretty;
+}
+@media (max-width: 420px) {
+  .empty-state { padding: 24px 8px; }
+  .empty-state > span { width: min(100%, 310px); font-size: 11px; }
 }

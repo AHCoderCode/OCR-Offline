@@ -374,10 +374,11 @@ function renderResults(data, options = {}) {
 
   if (lastResults.length === 0) {
     $('emptyState').classList.remove('hidden');
-    $('emptyState').querySelector('strong').textContent = 'No plate detected';
-    setResultSummary('No plates found');
-    $('emptyState').querySelector('span').textContent = 'Try a clearer image with the plate area fully visible.';
-    showStatus('No plate found. Try another image or angle.', 'error');
+    $('emptyState').querySelector('strong').textContent = 'No number plate detected';
+    setResultSummary('No visible plate found');
+    $('emptyState').querySelector('span').textContent =
+      "This image doesn't appear to contain a visible number plate. A distant, angled or blurry plate may still be missed.";
+    showStatus('No number plate was detected in this image.', 'error');
     $('copyBtn').disabled = true;
     drawPreview([]);
     persistCurrentState();
