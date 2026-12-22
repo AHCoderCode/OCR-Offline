@@ -59,3 +59,23 @@ test('does not inflate reliability when only one of many variants agrees', () =>
   assert.equal(result.text, 'ABC128');
   assert.ok(result.character_score < 0.7);
 });
+
+
+test('reduces reliability for a short partial reading even when its model score is high', () => {
+  const result = aggregatePlateReadings([
+    { text: 'BKE', character_score: 0.91 },
+    { text: 'BKE', character_score: 0.91 }
+  ]);
+
+  assert.equal(result.text, 'BKE');
+  assert.ok(result.character_score < 0.6);
+});
+
+test('prefers a fuller candidate over a short partial with a similar model score', () => {
+  const result = aggregatePlateReadings([
+    { text: 'BKE', character_score: 0.91 },
+    { text: 'BKE833', character_score: 0.74 }
+  ]);
+
+  assert.equal(result.text, 'BKE833');
+});

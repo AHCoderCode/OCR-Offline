@@ -4,6 +4,7 @@ import { Capacitor, registerPlugin } from '@capacitor/core';
 const NativeImageDecoder = registerPlugin('NativeImageDecoder');
 import { parse as parseYaml } from 'yaml';
 import { aggregatePlateReadings } from './recognition-quality.js';
+import { estimateTextSkewDegrees } from './image-geometry.js';
 
 const BASE_URL = import.meta.env.BASE_URL || './';
 const localAsset = (path) => new URL(BASE_URL + path, window.location.href).toString();
@@ -771,9 +772,76 @@ function tileStarts(length, tileLength) {
 }
 
 async function detectPlates(image, onStatus) {
-  onStatus?.('Running one optimized full-image detection pass…');
+  onStatus?.('Scanning the full image for plate candidates…');
   const full = await detectPlatesSingle(image, onStatus, 0.32);
-  const merged = suppressDuplicateDetections(full);
+  const alignedPanels = detectAlignedPlatePanels(image);
+  let combined = full;
+
+  if (alignedPanels.length >= 4 && alignedPanels.length >= full.length) {
+    const panelDetections = alignedPanels.map((panel) => {
+      const match = full.find((item) => iou(item.box, panel.box) >= 0.25);
+      return match
+        ? {
+            ...panel,
+            detection_score: match.detection_score,
+            candidate_source: 'aligned-panel-model'
+          }
+        : panel;
+    });
+    const detectionsOutsidePanels = full.filter((item) =>
+      !alignedPanels.some((panel) => iou(item.box, panel.box) >= 0.25)
+    );
+    combined = [...panelDetections, ...detectionsOutsidePanels];
+    onStatus?.('Detected an aligned multi-plate image. Checking ' + panelDetections.length + ' plate panels…');
+  } else if (
+    full.length < 2 &&
+    image.width * image.height >= 850_000 &&
+    image.width >= 640 &&
+    image.height >= 420
+  ) {
+    const tileWidth = Math.max(1, Math.ceil(image.width * 0.68));
+    const tileHeight = Math.max(1, Math.ceil(image.height * 0.68));
+    const lefts = tileStarts(image.width, tileWidth);
+    const tops = tileStarts(image.height, tileHeight);
+    const regionalCandidates = [...full];
+    const totalRegions = lefts.length * tops.length;
+    let regionNumber = 0;
+
+    for (const top of tops) {
+      for (const left of lefts) {
+        regionNumber += 1;
+        const box = {
+          x1: left,
+          y1: top,
+          x2: Math.min(image.width, left + tileWidth),
+          y2: Math.min(image.height, top + tileHeight)
+        };
+        if (box.x2 - box.x1 === image.width && box.y2 - box.y1 === image.height) continue;
+
+        onStatus?.('Checking recovery region ' + regionNumber + ' of ' + totalRegions + '…');
+        const tile = cropCanvas(image, box);
+        if (!tile) continue;
+
+        const regional = await detectPlatesSingle(tile, onStatus, 0.20);
+        for (const item of regional) {
+          regionalCandidates.push({
+            ...item,
+            box: {
+              x1: item.box.x1 + left,
+              y1: item.box.y1 + top,
+              x2: item.box.x2 + left,
+              y2: item.box.y2 + top
+            },
+            candidate_source: 'overlapping-region'
+          });
+        }
+      }
+    }
+
+    combined = regionalCandidates;
+  }
+
+  const merged = suppressDuplicateDetections(combined);
   onStatus?.('Found ' + merged.length + ' possible plate regions. Reading each plate…');
   return merged;
 }
@@ -991,15 +1059,31 @@ function mergePasses(first, second) {
 }
 
 async function readPlateRobust(crop, config, onStatus) {
-  const first = await readPlate(crop, config, onStatus);
-  const normalized = String(first.text || '').replace(/[^A-Z0-9]/gi, '');
-  if (normalized.length >= 4 && Number(first.character_score) >= 0.76) {
-    return aggregatePlateReadings([first]);
+  const readings = [await readPlate(crop, config, onStatus)];
+  const skewDegrees = estimateTextSkewDegrees(
+    pixelsOf(crop).data,
+    crop.width,
+    crop.height
+  );
+  let recognitionCrop = crop;
+
+  if (Math.abs(skewDegrees) >= 3.5) {
+    onStatus?.('Straightening a tilted plate before character recognition…');
+    recognitionCrop = deskewLabelCrop(crop, -skewDegrees);
+    readings.push(await readPlate(recognitionCrop, config, onStatus));
   }
 
-  onStatus?.('Checking one enhanced reading for uncertain characters…');
-  const enhanced = await readPlate(enhancedCanvas(crop), config, onStatus);
-  return aggregatePlateReadings([first, enhanced]);
+  const hasCompleteStrongReading = readings.some((reading) => {
+    const normalized = String(reading.text || '').replace(/[^A-Z0-9]/gi, '');
+    return normalized.length >= 4 && Number(reading.character_score) >= 0.76;
+  });
+
+  if (!hasCompleteStrongReading) {
+    onStatus?.('Checking an enhanced reading for uncertain or missing characters…');
+    readings.push(await readPlate(enhancedCanvas(recognitionCrop), config, onStatus));
+  }
+
+  return aggregatePlateReadings(readings);
 }
 
 function expandPlateBox(box, imageWidth, imageHeight) {

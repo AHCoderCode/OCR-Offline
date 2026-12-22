@@ -2,6 +2,13 @@ export function normalizePlateReading(value) {
   return String(value || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
 }
 
+function completenessFactor(key) {
+  if (key.length <= 3) return 0.58;
+  if (key.length === 4) return 0.78;
+  if (key.length === 5) return 0.90;
+  return 1;
+}
+
 export function aggregatePlateReadings(readings) {
   const groups = new Map();
   const attempts = Array.isArray(readings) ? readings : [];
@@ -24,12 +31,18 @@ export function aggregatePlateReadings(readings) {
     }
   }
 
-  const ranked = [...groups.values()].map((group) => ({
-    ...group,
-    averageScore: group.scoreCount ? group.scoreTotal / group.scoreCount : 0
-  })).sort((a, b) =>
+  const ranked = [...groups.values()].map((group) => {
+    const averageScore = group.scoreCount ? group.scoreTotal / group.scoreCount : 0;
+    const completeness = completenessFactor(group.key);
+    return {
+      ...group,
+      averageScore,
+      completeness,
+      rankingScore: averageScore * completeness
+    };
+  }).sort((a, b) =>
     b.count - a.count ||
-    b.averageScore - a.averageScore ||
+    b.rankingScore - a.rankingScore ||
     b.key.length - a.key.length
   );
 
@@ -47,7 +60,7 @@ export function aggregatePlateReadings(readings) {
   const winner = ranked[0];
   const consensus = attempts.length ? winner.count / attempts.length : 0;
   const rawScore = winner.averageScore;
-  const reliability = rawScore * (0.35 + 0.65 * consensus);
+  const reliability = rawScore * (0.35 + 0.65 * consensus) * winner.completeness;
 
   return {
     text: winner.text,
