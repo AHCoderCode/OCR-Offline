@@ -19,7 +19,7 @@ This build packages the exact browser-side recognition models and ONNX Runtime W
 - ONNX Runtime WebAssembly files
 - An Android native image-decoding bridge, with WebView fallback decoding
 
-The app runs locally on the phone. It performs full-image plate detection, high-detail overlapping-region retries on larger images, per-plate character recognition, and additional contrast/brightness/deskew retries for uncertain readings. Results are ordered and numbered (Plate 01, Plate 02, and so on). The APK bundles its models and runtime files, so recognition does not need an OCR API or network connection.
+The app runs locally on the phone. It performs full-image plate detection, high-detail overlapping-region retries on larger images, per-plate character recognition, and additional contrast/brightness/deskew retries for uncertain readings. Results are ordered and clearly numbered (Plate 1, Plate 2, Plate 3, and so on). Android decoding tries the platform image decoder first and a bitmap-decoder fallback, with EXIF orientation correction on the fallback path. The APK bundles its models and runtime files, so recognition does not need an OCR API or network connection.
 
 **Offline boundary:** downloading and installing the APK requires an internet connection. After installation, scanning runs on-device without OCR.space, a cloud OCR service, an API key, or a running server. The app accepts image files up to 30 MB and a decoded size up to 30 megapixels. JPEG, PNG, GIF, BMP and WebP are common device formats; HEIC/HEIF and AVIF support depends on the Android version and device codecs. Non-image documents such as PDF files are not plate-image inputs.
 

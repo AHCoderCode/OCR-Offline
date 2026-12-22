@@ -268,7 +268,7 @@ function handleFile(file) {
   startModelWarmup();
 }
 
-function accuracyPercent(plate) {
+function modelScorePercent(plate) {
   const scores = [plate.detection_score, plate.character_score]
     .filter((value) => typeof value === 'number' && Number.isFinite(value))
     .map((value) => Math.max(0, Math.min(1, value)));
@@ -285,14 +285,14 @@ function createPlateCard(plate, index) {
 
   const ordinal = document.createElement('span');
   ordinal.className = 'plate-ordinal';
-  ordinal.textContent = 'PLATE ' + String(index + 1).padStart(2, '0');
+  ordinal.textContent = 'PLATE ' + (index + 1);
 
   const text = document.createElement('div');
   text.className = 'plate-number';
   text.textContent = plate.text || '—';
   identity.append(ordinal, text);
 
-  const accuracy = accuracyPercent(plate);
+  const accuracy = modelScorePercent(plate);
   const ring = document.createElement('div');
   ring.className = 'accuracy-ring';
   ring.style.setProperty('--progress', (accuracy ?? 0) + '%');
@@ -306,11 +306,22 @@ function createPlateCard(plate, index) {
 
   const label = document.createElement('span');
   label.className = 'accuracy-label';
-  label.textContent = 'CONFIDENCE';
+  label.textContent = 'MODEL SCORE';
 
   inner.append(value, label);
   ring.append(inner);
   card.append(identity, ring);
+
+  const alternatives = Array.isArray(plate.alternative_texts)
+    ? [...new Set(plate.alternative_texts.filter((value) => value && value !== plate.text))]
+    : [];
+  if (alternatives.length) {
+    const alternateReadings = document.createElement('p');
+    alternateReadings.className = 'plate-alternatives';
+    alternateReadings.textContent = 'Other model readings: ' + alternatives.join(' · ');
+    card.append(alternateReadings);
+  }
+
   return card;
 }
 
@@ -321,8 +332,9 @@ function renderResults(data) {
   if (lastResults.length === 0) {
     $('emptyState').classList.remove('hidden');
     $('emptyState').querySelector('strong').textContent = 'No plate detected';
-    setResultSummary('');
-    showStatus('No plate found.', 'error');
+    setResultSummary('No plates found');
+    $('emptyState').querySelector('span').textContent = 'Try a sharper, brighter image with the plate fully visible.';
+    showStatus('No plate found. Try another image or angle.', 'error');
     $('copyBtn').disabled = true;
     drawPreview([]);
     persistCurrentState();
@@ -330,6 +342,7 @@ function renderResults(data) {
   }
 
   $('emptyState').classList.add('hidden');
+  setResultSummary(lastResults.length + (lastResults.length === 1 ? ' plate detected' : ' plates detected'));
   lastResults.forEach((plate, index) => {
     plateResults.appendChild(createPlateCard(plate, index));
   });
@@ -378,9 +391,9 @@ function resultText() {
   return lastResults
     .filter((plate) => plate.text)
     .map((plate) => {
-      const accuracy = accuracyPercent(plate);
+      const accuracy = modelScorePercent(plate);
       const index = lastResults.indexOf(plate) + 1;
-      return 'Plate ' + index + ': ' + plate.text + (accuracy === null ? '' : ' — ' + accuracy + '%');
+      return 'Plate ' + index + ': ' + plate.text + (accuracy === null ? '' : ' — model score ' + accuracy + '%');
     })
     .join('\n');
 }

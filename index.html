@@ -33,7 +33,7 @@
             </div>
           </div>
 
-          <input id="fileInput" type="file" accept="image/*,.heic,.heif,.avif,.bmp,.gif,.tif,.tiff,.dng,.arw,.cr2,.nef" hidden>
+          <input id="fileInput" type="file" accept="image/*,.jpg,.jpeg,.png,.webp,.heic,.heif,.avif,.bmp,.gif,.tif,.tiff" hidden>
 
           <div id="dropZone" class="drop-zone" role="button" tabindex="0" aria-label="Choose a vehicle image">
             <div class="upload-symbol" aria-hidden="true">
@@ -44,7 +44,7 @@
             </div>
             <strong>Choose image</strong>
             <span>Tap to browse or drop a file</span>
-            <small>COMMON IMAGE FORMATS · 30 MB MAX</small>
+            <small>DEVICE-SUPPORTED IMAGE FORMATS · 30 MB MAX</small>
           </div>
 
           <div id="fileDetails" class="file-details hidden">
@@ -82,7 +82,8 @@
             <span class="panel-index">02</span>
             <div>
               <span class="panel-kicker">OUTPUT</span>
-              <h2>Detected plate</h2>
+              <h2>Detected plates</h2>
+              <p id="resultSummary" class="result-summary"></p>
             </div>
             <button id="copyBtn" class="copy-button" type="button" aria-label="Copy number plate" disabled>
               <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">

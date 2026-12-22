@@ -484,10 +484,10 @@ async function detectPlatesSingle(image, onStatus, threshold = 0.42) {
     if (!Number.isFinite(score) || score < threshold) continue;
 
     const box = {
-      x1: Math.max(0, Math.round((values[i + 1] - prepared.padX) / prepared.ratio)),
-      y1: Math.max(0, Math.round((values[i + 2] - prepared.padY) / prepared.ratio)),
-      x2: Math.min(image.width, Math.round((values[i + 3] - prepared.padX) / prepared.ratio)),
-      y2: Math.min(image.height, Math.round((values[i + 4] - prepared.padY) / prepared.ratio))
+      x1: Math.max(0, Math.min(image.width, Math.round((values[i + 1] - prepared.padX) / prepared.ratio))),
+      y1: Math.max(0, Math.min(image.height, Math.round((values[i + 2] - prepared.padY) / prepared.ratio))),
+      x2: Math.max(0, Math.min(image.width, Math.round((values[i + 3] - prepared.padX) / prepared.ratio))),
+      y2: Math.max(0, Math.min(image.height, Math.round((values[i + 4] - prepared.padY) / prepared.ratio)))
     };
     if (box.x2 - box.x1 >= 8 && box.y2 - box.y1 >= 5) {
       plates.push({ box, detection_score: score });
@@ -511,7 +511,7 @@ async function detectPlates(image, onStatus) {
   const full = await detectPlatesSingle(image, onStatus, 0.42);
   const megapixels = (image.width * image.height) / 1_000_000;
 
-  if (megapixels < 1.5 || (full.length >= 3 && full.every((item) => item.detection_score >= 0.72))) {
+  if (megapixels < 0.85) {
     return suppressDuplicateDetections(full);
   }
 
@@ -534,7 +534,7 @@ async function detectPlates(image, onStatus) {
         if (box.x2 - box.x1 === image.width && box.y2 - box.y1 === image.height) continue;
         const tile = cropCanvas(image, box);
         if (!tile) continue;
-        const regional = await detectPlatesSingle(tile, onStatus, 0.34);
+        const regional = await detectPlatesSingle(tile, onStatus, 0.30);
         for (const item of regional) {
           combined.push({
             ...item,
@@ -733,8 +733,8 @@ async function readPlateRobust(crop, config, onStatus) {
 
   const variants = [
     enhancedCanvas(crop),
-    deskewLabelCrop(crop, -4),
-    deskewLabelCrop(crop, 4)
+    deskewLabelCrop(crop, -7),
+    deskewLabelCrop(crop, 7)
   ];
   for (const variant of variants) {
     const candidate = await readPlate(variant, config, onStatus);
@@ -744,13 +744,26 @@ async function readPlateRobust(crop, config, onStatus) {
   return best;
 }
 
+function expandPlateBox(box, imageWidth, imageHeight) {
+  const width = Math.max(1, box.x2 - box.x1);
+  const height = Math.max(1, box.y2 - box.y1);
+  const horizontalPadding = Math.max(2, width * 0.07);
+  const verticalPadding = Math.max(2, height * 0.15);
+  return {
+    x1: Math.max(0, Math.floor(box.x1 - horizontalPadding)),
+    y1: Math.max(0, Math.floor(box.y1 - verticalPadding)),
+    x2: Math.min(imageWidth, Math.ceil(box.x2 + horizontalPadding)),
+    y2: Math.min(imageHeight, Math.ceil(box.y2 + verticalPadding))
+  };
+}
+
 async function runRecognitionPass(image, config, onStatus) {
   const detections = await detectPlates(image, onStatus);
   const results = [];
   for (let index = 0; index < detections.length; index += 1) {
     const detection = detections[index];
     onStatus?.('Reading detected plate ' + (index + 1) + ' of ' + detections.length + '…');
-    const crop = cropCanvas(image, detection.box);
+    const crop = cropCanvas(image, expandPlateBox(detection.box, image.width, image.height));
     if (!crop) continue;
     const text = await readPlateRobust(crop, config, onStatus);
     results.push({
