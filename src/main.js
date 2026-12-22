@@ -290,11 +290,6 @@ function stopAutoRecognition() {
     window.clearTimeout(autoDetectionTimer);
     autoDetectionTimer = null;
   }
-  const autoButton = $('autoBtn');
-  if (autoButton) {
-    autoButton.setAttribute('aria-pressed', 'false');
-    autoButton.querySelector('strong').textContent = 'Auto recognition';
-  }
 }
 
 async function stopLiveCamera() {
@@ -370,7 +365,8 @@ async function openLiveCamera() {
     live.setAttribute('aria-pressed', 'true');
     live.querySelector('strong').textContent = 'Camera is open';
     live.querySelector('.live-action').textContent = 'CLOSE';
-    showStatus('Live camera ready. Capture & detect, or start Auto recognition.', 'success');
+    showStatus('Live camera is open. Move it over a plate; it will capture and scan automatically.', 'success');
+    startAutoRecognition();
     return true;
   } catch (error) {
     await stopLiveCamera();
@@ -446,7 +442,7 @@ async function scanAutoRecognitionFrame() {
         }
         autoPreviousBox = candidate.box;
 
-        if (candidate.detection_score >= 0.72 || autoPreviousStreak >= 2) {
+        if (autoPreviousStreak >= 2) {
           showStatus('Number plate detected. Capturing and reading…', 'success');
           await captureLivePhoto(true);
           return;
@@ -473,31 +469,12 @@ async function scanAutoRecognitionFrame() {
   }
 }
 
-async function startAutoRecognition() {
-  if (isProcessing) return;
-  if (autoRecognitionEnabled) {
-    stopAutoRecognition();
-    showStatus('Auto recognition stopped.', 'success');
-    return;
-  }
-
-  if (!cameraStream) {
-    const opened = await openLiveCamera();
-    if (!opened) return;
-  }
-
-  if (!modelsReady) {
-    const ready = await startModelWarmup();
-    if (!ready || !modelsReady) return;
-  }
-
+function startAutoRecognition() {
+  if (isProcessing || !cameraStream || !modelsReady || autoRecognitionEnabled) return;
   autoRecognitionEnabled = true;
   autoPreviousBox = null;
   autoPreviousStreak = 0;
-  const button = $('autoBtn');
-  button.setAttribute('aria-pressed', 'true');
-  button.querySelector('strong').textContent = 'Stop auto recognition';
-  showStatus('Auto recognition is running. Hold the complete plate in view.');
+  showStatus('Live camera is open. Searching for a number plate…', 'success');
   scanAutoRecognitionFrame();
 }
 
@@ -543,7 +520,7 @@ async function captureLivePhoto(autoCapture = false) {
   const file = new File([blob], 'live-capture-' + Date.now() + '.jpg', { type: 'image/jpeg' });
   await stopLiveCamera();
   handleFile(file);
-  showToast(autoCapture ? 'Plate captured. Reading now…' : 'Photo captured. Reading now…');
+  showToast(autoCapture ? 'Plate detected. Reading now…' : 'Photo captured. Reading now…');
   await recognizePlate();
 }
 
@@ -786,10 +763,8 @@ $('liveBtn').addEventListener('click', () => {
   if (cameraStream) stopLiveCamera();
   else openLiveCamera();
 });
-$('autoBtn').addEventListener('click', startAutoRecognition);
 $('flashBtn').addEventListener('click', toggleCameraLight);
 $('captureBtn').addEventListener('click', captureLivePhoto);
-$('closeCameraBtn').addEventListener('click', stopLiveCamera);
 
 restoreSavedSession();
 startModelWarmup();

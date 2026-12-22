@@ -497,35 +497,6 @@ body { background: #050505; }
   font-weight: 900;
   letter-spacing: 1px;
 }
-.auto-button {
-  display: flex;
-  width: 100%;
-  min-height: 65px;
-  align-items: center;
-  gap: 13px;
-  margin-top: 9px;
-  padding: 12px 15px;
-  border: 1px solid #303a33;
-  border-radius: 13px;
-  background: #111613;
-  color: var(--text);
-  text-align: left;
-  cursor: pointer;
-  transition: border-color .16s ease, background .16s ease;
-}
-.auto-button:hover, .auto-button[aria-pressed="true"] { border-color: rgba(41, 217, 120, .55); background: #0e1a12; }
-.auto-icon {
-  display: grid;
-  width: 38px;
-  height: 38px;
-  flex: 0 0 38px;
-  place-items: center;
-  border-radius: 10px;
-  background: rgba(41, 217, 120, .1);
-  color: var(--green);
-  font-size: 25px;
-  font-weight: 400;
-}
 .live-button:focus-visible, .auto-button:focus-visible {
   outline: 2px solid var(--green);
   outline-offset: 3px;

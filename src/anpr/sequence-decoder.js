@@ -66,7 +66,7 @@ export function decodePlateCandidates(probabilityRows, alphabet, padChar = '', l
     for (const candidate of expanded) {
       const length = candidate.text.length;
       const score = candidate.charCount
-        ? Math.exp(candidate.characterLogScore / candidate.charCount)
+        ? Math.exp(candidate.logScore / (candidate.charCount + (candidate.ended ? 1 : 0)))
         : 0;
       const rank = score * lengthPrior(length);
       if (!byLength.has(length)) byLength.set(length, []);
@@ -80,8 +80,8 @@ export function decodePlateCandidates(probabilityRows, alphabet, padChar = '', l
     }
     if (beams.length > 144) {
       beams.sort((a, b) => {
-        const scoreA = a.charCount ? Math.exp(a.characterLogScore / a.charCount) * lengthPrior(a.text.length) : 0;
-        const scoreB = b.charCount ? Math.exp(b.characterLogScore / b.charCount) * lengthPrior(b.text.length) : 0;
+        const scoreA = a.charCount ? Math.exp(a.logScore / (a.charCount + (a.ended ? 1 : 0))) * lengthPrior(a.text.length) : 0;
+        const scoreB = b.charCount ? Math.exp(b.logScore / (b.charCount + (b.ended ? 1 : 0))) * lengthPrior(b.text.length) : 0;
         return scoreB - scoreA;
       });
       beams = beams.slice(0, 144);
@@ -92,13 +92,16 @@ export function decodePlateCandidates(probabilityRows, alphabet, padChar = '', l
   for (const beam of beams) {
     const text = beam.text.replace(pad, '').replace(/[^A-Z0-9]/g, '');
     if (!text) continue;
-    const score = beam.charCount
+    const characterScore = beam.charCount
       ? Math.exp(beam.characterLogScore / beam.charCount)
       : 0;
-    const rank = score * lengthPrior(text.length);
+    const sequenceScore = beam.charCount
+      ? Math.exp(beam.logScore / (beam.charCount + (beam.ended ? 1 : 0)))
+      : 0;
+    const rank = sequenceScore * lengthPrior(text.length);
     const previous = unique.get(text);
     if (!previous || rank > previous.rank) {
-      unique.set(text, { text, character_score: score, ranking_score: rank });
+      unique.set(text, { text, character_score: characterScore, ranking_score: rank });
     }
   }
 
