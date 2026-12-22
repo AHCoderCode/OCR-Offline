@@ -32,12 +32,12 @@ function configureRuntime() {
   if (ortReady) return;
   ort.env.logLevel = 'error';
   ort.env.wasm.numThreads = 1;
-  ort.env.wasm.proxy = true;
+  ort.env.wasm.proxy = false;
 
   const wasmDirectory = new URL(BASE_URL + 'wasm/', window.location.href);
   ort.env.wasm.wasmPaths = {
-    wasm: new URL('ort-wasm-simd-threaded.wasm', wasmDirectory).toString(),
-    mjs: new URL('ort-wasm-simd-threaded.mjs', wasmDirectory).toString()
+    wasm: new URL('ort-wasm-simd.wasm', wasmDirectory).toString(),
+    mjs: new URL('ort-wasm-simd.mjs', wasmDirectory).toString()
   };
   ortReady = true;
 }
