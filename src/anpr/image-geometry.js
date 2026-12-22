@@ -93,8 +93,8 @@ function isWhitePlatePixel(red, green, blue) {
     maximum > 218 && maximum - minimum < 76;
 }
 function isYellowPlatePixel(red, green, blue) {
-  return red > 140 && green > 85 && blue < 130 &&
-    red - green > 25 && green - blue > 40 && red - blue > 85;
+  return red > 180 && green > 100 && green < 210 && blue < 105 &&
+    red - green > 35 && green - blue > 50 && red - blue > 120;
 }
 
 function dilateBinaryMask(source, width, height, radius) {
@@ -204,19 +204,42 @@ export function estimatePlateSurfaceGeometry(rgba, width, height, detectionBox) 
     y2: Math.min(height, detectionBox.y2 + searchPadY)
   };
 
+  const votePadX = boxWidth * 0.14;
+  const votePadY = boxHeight * 0.14;
+  const voteRegion = {
+    x1: Math.max(0, detectionBox.x1 - votePadX),
+    y1: Math.max(0, detectionBox.y1 - votePadY),
+    x2: Math.min(width, detectionBox.x2 + votePadX),
+    y2: Math.min(height, detectionBox.y2 + votePadY)
+  };
   let whiteVotes = 0;
   let yellowVotes = 0;
   for (let gy = 0; gy < gridHeight; gy += 1) {
     const y = Math.min(height - 1, Math.floor((gy + 0.5) * sampleStep));
-    if (y < search.y1 || y >= search.y2) continue;
+    if (y < voteRegion.y1 || y >= voteRegion.y2) continue;
     for (let gx = 0; gx < gridWidth; gx += 1) {
       const x = Math.min(width - 1, Math.floor((gx + 0.5) * sampleStep));
-      if (x < search.x1 || x >= search.x2) continue;
+      if (x < voteRegion.x1 || x >= voteRegion.x2) continue;
       const o = (y * width + x) * 4;
       if (isWhitePlatePixel(rgba[o], rgba[o+1], rgba[o+2])) whiteVotes += 1;
       if (isYellowPlatePixel(rgba[o], rgba[o+1], rgba[o+2])) yellowVotes += 1;
     }
   }
+
+  if (Math.max(whiteVotes, yellowVotes) < 12) {
+    for (let gy = 0; gy < gridHeight; gy += 1) {
+      const y = Math.min(height - 1, Math.floor((gy + 0.5) * sampleStep));
+      if (y < search.y1 || y >= search.y2) continue;
+      for (let gx = 0; gx < gridWidth; gx += 1) {
+        const x = Math.min(width - 1, Math.floor((gx + 0.5) * sampleStep));
+        if (x < search.x1 || x >= search.x2) continue;
+        const o = (y * width + x) * 4;
+        if (isWhitePlatePixel(rgba[o], rgba[o+1], rgba[o+2])) whiteVotes += 1;
+        if (isYellowPlatePixel(rgba[o], rgba[o+1], rgba[o+2])) yellowVotes += 1;
+      }
+    }
+  }
+
   const mode = whiteVotes >= yellowVotes ? 'white' : 'yellow';
   if (Math.max(whiteVotes, yellowVotes) < 12) return null;
 

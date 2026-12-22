@@ -1072,7 +1072,11 @@ async function readPlateRobust(crop, config, onStatus, validateAlignment = false
 
   const provisional = aggregatePlateReadings(readings);
   const provisionalText = String(provisional.text || '').replace(/[^A-Z0-9]/gi, '');
-  if (validateAlignment && (provisionalText.length < 5 || provisional.character_score < 0.62)) {
+  if (
+    provisionalText.length < 5 ||
+    provisionalText.length > 7 && provisional.character_score < 0.78 ||
+    provisional.character_score !== null && provisional.character_score < 0.68
+  ) {
     onStatus?.('Checking a locally thresholded plate image…');
     readings.push(await readPlate(adaptiveThresholdCanvas(crop), config, onStatus));
   }
@@ -1090,6 +1094,19 @@ function expandPlateBox(box, imageWidth, imageHeight) {
   const height = Math.max(1, box.y2 - box.y1);
   const horizontalPadding = Math.max(2, width * 0.07);
   const verticalPadding = Math.max(2, height * 0.15);
+  return {
+    x1: Math.max(0, Math.floor(box.x1 - horizontalPadding)),
+    y1: Math.max(0, Math.floor(box.y1 - verticalPadding)),
+    x2: Math.min(imageWidth, Math.ceil(box.x2 + horizontalPadding)),
+    y2: Math.min(imageHeight, Math.ceil(box.y2 + verticalPadding))
+  };
+}
+
+function expandPartialPlateBox(box, imageWidth, imageHeight) {
+  const width = Math.max(1, box.x2 - box.x1);
+  const height = Math.max(1, box.y2 - box.y1);
+  const horizontalPadding = Math.max(width * 1.15, height * 1.55);
+  const verticalPadding = Math.max(height * 0.85, width * 0.24);
   return {
     x1: Math.max(0, Math.floor(box.x1 - horizontalPadding)),
     y1: Math.max(0, Math.floor(box.y1 - verticalPadding)),
@@ -1132,16 +1149,26 @@ async function runRecognitionPass(image, config, onStatus, onPlateResult = () =>
     if (alignedCrop) {
       onStatus?.('Straightening the full plate surface before recognition…');
       readings.push(await readPlateRobust(alignedCrop, config, onStatus, true));
+    } else if (detection.box.x2 - detection.box.x1 < image.width * 0.58) {
+      const recoveryBox = expandPartialPlateBox(detection.box, image.width, image.height);
+      const recoveryCrop = cropCanvas(image, recoveryBox);
+      if (recoveryCrop) {
+        onStatus?.('Checking a wider crop for characters outside the initial detection…');
+        readings.push(await readPlateRobust(recoveryCrop, config, onStatus));
+      }
     }
     readings.push(await readPlateRobust(originalCrop, config, onStatus));
 
     const text = aggregatePlateReadings(readings);
+    const fallbackBox = detection.box.x2 - detection.box.x1 < image.width * 0.58
+      ? expandPartialPlateBox(detection.box, image.width, image.height)
+      : expandedBox;
     const plate = {
       text: text.text,
       detection_score: detection.detection_score,
       character_score: text.character_score,
       alternative_texts: text.alternative_texts || [],
-      box: surfaceGeometry?.box || expandedBox,
+      box: surfaceGeometry?.box || fallbackBox,
       candidate_source: surfaceGeometry ? 'surface-aligned-recovery' : (detection.candidate_source || 'model'),
       alignment_angle: surfaceGeometry?.angleDegrees ?? null,
       human_verification_required: true

@@ -158,3 +158,20 @@ test('does not stretch a neighboring bright background into a plate when detecto
   );
   assert.equal(geometry, null);
 });
+
+test('classifies a white and yellow plate from the detected plate area, not nearby regions', () => {
+  const width=360,height=220,rgba=new Uint8ClampedArray(width*height*4);
+  for(let o=0;o<rgba.length;o+=4){rgba[o]=55;rgba[o+1]=55;rgba[o+2]=55;rgba[o+3]=255;}
+  for(let y=25;y<100;y+=1)for(let x=30;x<330;x+=1){
+    const o=(y*width+x)*4;rgba[o]=242;rgba[o+1]=239;rgba[o+2]=232;
+  }
+  for(let y=120;y<195;y+=1)for(let x=30;x<330;x+=1){
+    const o=(y*width+x)*4;rgba[o]=250;rgba[o+1]=154;rgba[o+2]=1;
+  }
+  const white=estimatePlateSurfaceGeometry(rgba,width,height,{x1:60,y1:35,x2:300,y2:90});
+  const yellow=estimatePlateSurfaceGeometry(rgba,width,height,{x1:60,y1:130,x2:300,y2:185});
+  assert.ok(white);
+  assert.ok(yellow);
+  assert.equal(white.mode,'white');
+  assert.equal(yellow.mode,'yellow');
+});
