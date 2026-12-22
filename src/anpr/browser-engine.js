@@ -1173,6 +1173,15 @@ async function runRecognitionPass(image, config, onStatus, onPlateResult = () =>
   return results;
 }
 
+export async function detectBrowserPlateCandidates(image, onStatus = () => {}) {
+  if (!image || !Number.isFinite(image.width) || !Number.isFinite(image.height) ||
+      image.width < 64 || image.height < 32) {
+    return [];
+  }
+  const detections = await detectPlatesSingle(image, onStatus, 0.42);
+  return suppressDuplicateDetections(detections);
+}
+
 export async function preloadBrowserAnpr(onStatus = () => {}) {
   onStatus('Preparing the plate detector and plate reader…');
   await Promise.all([

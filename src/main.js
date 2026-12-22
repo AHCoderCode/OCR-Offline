@@ -27,6 +27,12 @@ let toastTimer = null;
 let cameraStream = null;
 let cameraTrack = null;
 let torchEnabled = false;
+let autoRecognitionEnabled = false;
+let autoDetectionBusy = false;
+let autoDetectionTimer = null;
+let autoPreviousBox = null;
+let autoPreviousStreak = 0;
+let autoFrameCanvas = null;
 
 function showToast(message) {
   const toast = $('toast');
@@ -275,7 +281,24 @@ function handleFile(file) {
 }
 
 
+function stopAutoRecognition() {
+  autoRecognitionEnabled = false;
+  autoDetectionBusy = false;
+  autoPreviousBox = null;
+  autoPreviousStreak = 0;
+  if (autoDetectionTimer !== null) {
+    window.clearTimeout(autoDetectionTimer);
+    autoDetectionTimer = null;
+  }
+  const autoButton = $('autoBtn');
+  if (autoButton) {
+    autoButton.setAttribute('aria-pressed', 'false');
+    autoButton.querySelector('strong').textContent = 'Auto recognition';
+  }
+}
+
 async function stopLiveCamera() {
+  stopAutoRecognition();
   torchEnabled = false;
   if (cameraStream) {
     for (const track of cameraStream.getTracks()) track.stop();
@@ -292,14 +315,23 @@ async function stopLiveCamera() {
     flash.textContent = 'Light unavailable';
   }
   const live = $('liveBtn');
-  if (live) live.textContent = 'Live';
+  if (live) {
+    live.setAttribute('aria-pressed', 'false');
+    live.querySelector('strong').textContent = 'Live camera';
+    live.querySelector('.live-action').textContent = 'OPEN';
+  }
 }
 
 async function openLiveCamera() {
-  if (isProcessing) return;
+  if (isProcessing) return false;
   if (!navigator.mediaDevices?.getUserMedia) {
     showStatus('Live camera is not available in this app environment.', 'error');
-    return;
+    return false;
+  }
+
+  if (!modelsReady) {
+    const ready = await startModelWarmup();
+    if (!ready || !modelsReady) return false;
   }
 
   await stopLiveCamera();
@@ -330,12 +362,16 @@ async function openLiveCamera() {
     flash.disabled = !capabilities.torch;
     flash.textContent = capabilities.torch ? 'Turn light on' : 'Light unavailable';
     $('cameraHint').textContent = capabilities.torch
-      ? 'Position the complete number plate inside the frame. Flashlight is available.'
-      : 'Position the complete number plate inside the frame. This camera does not expose a flashlight control.';
+      ? 'Centre the complete plate in the view. Use the light control when needed.'
+      : 'Centre the complete plate in the view. Flashlight control is not available on this camera.';
 
     $('cameraStage').classList.remove('hidden');
-    $('liveBtn').textContent = 'Close Live';
-    showStatus('Live camera is ready. Capture a photo, then detect the number plate.', 'success');
+    const live = $('liveBtn');
+    live.setAttribute('aria-pressed', 'true');
+    live.querySelector('strong').textContent = 'Camera is open';
+    live.querySelector('.live-action').textContent = 'CLOSE';
+    showStatus('Live camera ready. Capture & detect, or start Auto recognition.', 'success');
+    return true;
   } catch (error) {
     await stopLiveCamera();
     const message = error?.name === 'NotAllowedError'
@@ -344,7 +380,125 @@ async function openLiveCamera() {
         ? 'No rear or front camera was found on this device.'
         : error?.message || 'The live camera could not be started.';
     showStatus(message, 'error');
+    return false;
   }
+}
+
+
+function cameraBoxOverlap(a, b) {
+  if (!a || !b) return 0;
+  const x1 = Math.max(a.x1, b.x1);
+  const y1 = Math.max(a.y1, b.y1);
+  const x2 = Math.min(a.x2, b.x2);
+  const y2 = Math.min(a.y2, b.y2);
+  const intersection = Math.max(0, x2 - x1) * Math.max(0, y2 - y1);
+  const areaA = Math.max(0, a.x2 - a.x1) * Math.max(0, a.y2 - a.y1);
+  const areaB = Math.max(0, b.x2 - b.x1) * Math.max(0, b.y2 - b.y1);
+  const union = areaA + areaB - intersection;
+  return union > 0 ? intersection / union : 0;
+}
+
+function drawAutoRecognitionFrame() {
+  const video = $('cameraVideo');
+  if (!video || video.readyState < 2 || !video.videoWidth || !video.videoHeight) return null;
+
+  const maxSide = 960;
+  const scale = Math.min(1, maxSide / Math.max(video.videoWidth, video.videoHeight));
+  const width = Math.max(1, Math.round(video.videoWidth * scale));
+  const height = Math.max(1, Math.round(video.videoHeight * scale));
+
+  if (!autoFrameCanvas) autoFrameCanvas = document.createElement('canvas');
+  if (autoFrameCanvas.width !== width) autoFrameCanvas.width = width;
+  if (autoFrameCanvas.height !== height) autoFrameCanvas.height = height;
+
+  const context = autoFrameCanvas.getContext('2d', { willReadFrequently: true });
+  context.drawImage(video, 0, 0, width, height);
+  return autoFrameCanvas;
+}
+
+async function scanAutoRecognitionFrame() {
+  if (!autoRecognitionEnabled || !cameraStream || autoDetectionBusy) return;
+  autoDetectionBusy = true;
+
+  try {
+    const frame = drawAutoRecognitionFrame();
+    if (!frame) {
+      showStatus('Waiting for the live camera frame…');
+    } else {
+      const { detectBrowserPlateCandidates } = await import('./anpr/browser-engine.js');
+      const candidates = await detectBrowserPlateCandidates(frame);
+      const candidate = candidates
+        .filter((item) => {
+          const width = item.box.x2 - item.box.x1;
+          const height = item.box.y2 - item.box.y1;
+          const ratio = width / Math.max(1, height);
+          return item.detection_score >= 0.42 && ratio >= 1.45 && ratio <= 9;
+        })
+        .sort((a, b) => b.detection_score - a.detection_score)[0];
+
+      if (!autoRecognitionEnabled || !cameraStream) return;
+
+      if (candidate) {
+        if (autoPreviousBox && cameraBoxOverlap(autoPreviousBox, candidate.box) >= 0.30) {
+          autoPreviousStreak += 1;
+        } else {
+          autoPreviousStreak = 1;
+        }
+        autoPreviousBox = candidate.box;
+
+        if (candidate.detection_score >= 0.72 || autoPreviousStreak >= 2) {
+          showStatus('Number plate detected. Capturing and reading…', 'success');
+          await captureLivePhoto(true);
+          return;
+        }
+
+        showStatus('Plate found. Confirming the camera detection…');
+      } else {
+        autoPreviousBox = null;
+        autoPreviousStreak = 0;
+        showStatus('Looking for a number plate…');
+      }
+    }
+  } catch (error) {
+    console.warn('Automatic plate detection could not process this camera frame:', error);
+    showStatus('Auto recognition paused. Check camera access and try again.', 'error');
+    stopAutoRecognition();
+    return;
+  } finally {
+    autoDetectionBusy = false;
+  }
+
+  if (autoRecognitionEnabled && cameraStream) {
+    autoDetectionTimer = window.setTimeout(scanAutoRecognitionFrame, 120);
+  }
+}
+
+async function startAutoRecognition() {
+  if (isProcessing) return;
+  if (autoRecognitionEnabled) {
+    stopAutoRecognition();
+    showStatus('Auto recognition stopped.', 'success');
+    return;
+  }
+
+  if (!cameraStream) {
+    const opened = await openLiveCamera();
+    if (!opened) return;
+  }
+
+  if (!modelsReady) {
+    const ready = await startModelWarmup();
+    if (!ready || !modelsReady) return;
+  }
+
+  autoRecognitionEnabled = true;
+  autoPreviousBox = null;
+  autoPreviousStreak = 0;
+  const button = $('autoBtn');
+  button.setAttribute('aria-pressed', 'true');
+  button.querySelector('strong').textContent = 'Stop auto recognition';
+  showStatus('Auto recognition is running. Hold the complete plate in view.');
+  scanAutoRecognitionFrame();
 }
 
 async function toggleCameraLight() {
@@ -363,7 +517,7 @@ async function toggleCameraLight() {
   }
 }
 
-async function captureLivePhoto() {
+async function captureLivePhoto(autoCapture = false) {
   const video = $('cameraVideo');
   if (!cameraStream || !video.videoWidth || !video.videoHeight) {
     showStatus('The camera is not ready yet. Try again in a moment.', 'error');
@@ -389,7 +543,8 @@ async function captureLivePhoto() {
   const file = new File([blob], 'live-capture-' + Date.now() + '.jpg', { type: 'image/jpeg' });
   await stopLiveCamera();
   handleFile(file);
-  showToast('Photo captured. Press Detect number plate.');
+  showToast(autoCapture ? 'Plate captured. Reading now…' : 'Photo captured. Reading now…');
+  await recognizePlate();
 }
 
 function modelScorePercent(plate) {
@@ -441,7 +596,7 @@ function createPlateCard(plate, index) {
 
   const label = document.createElement('span');
   label.className = 'score-label';
-  label.textContent = 'READING RELIABILITY · EST.';
+  label.textContent = 'CHARACTER CONFIDENCE · EST.';
 
   const value = document.createElement('strong');
   value.className = 'score-value';
@@ -631,6 +786,7 @@ $('liveBtn').addEventListener('click', () => {
   if (cameraStream) stopLiveCamera();
   else openLiveCamera();
 });
+$('autoBtn').addEventListener('click', startAutoRecognition);
 $('flashBtn').addEventListener('click', toggleCameraLight);
 $('captureBtn').addEventListener('click', captureLivePhoto);
 $('closeCameraBtn').addEventListener('click', stopLiveCamera);

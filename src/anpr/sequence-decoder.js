@@ -14,7 +14,7 @@ export function decodePlateCandidates(probabilityRows, alphabet, padChar = '', l
   }
 
   const pad = String(padChar || '');
-  let beams = [{ text: '', logScore: 0, charCount: 0, ended: false }];
+  let beams = [{ text: '', logScore: 0, characterLogScore: 0, charCount: 0, ended: false }];
 
   for (const row of probabilityRows) {
     if (!row || row.length !== alphabet.length) return [];
@@ -47,6 +47,7 @@ export function decodePlateCandidates(probabilityRows, alphabet, padChar = '', l
           expanded.push({
             text: beam.text + choice.character,
             logScore: beam.logScore + Math.log(choice.probability),
+            characterLogScore: beam.characterLogScore + Math.log(choice.probability),
             charCount: beam.charCount + 1,
             ended: false
           });
@@ -58,7 +59,7 @@ export function decodePlateCandidates(probabilityRows, alphabet, padChar = '', l
     for (const candidate of expanded) {
       const length = candidate.text.length;
       const score = candidate.charCount
-        ? Math.exp(candidate.logScore / (candidate.charCount + (candidate.ended ? 1 : 0)))
+        ? Math.exp(candidate.characterLogScore / candidate.charCount)
         : 0;
       const rank = score * lengthPrior(length);
       if (!byLength.has(length)) byLength.set(length, []);
@@ -72,8 +73,8 @@ export function decodePlateCandidates(probabilityRows, alphabet, padChar = '', l
     }
     if (beams.length > 144) {
       beams.sort((a, b) => {
-        const scoreA = a.charCount ? Math.exp(a.logScore / (a.charCount + (a.ended ? 1 : 0))) * lengthPrior(a.text.length) : 0;
-        const scoreB = b.charCount ? Math.exp(b.logScore / (b.charCount + (b.ended ? 1 : 0))) * lengthPrior(b.text.length) : 0;
+        const scoreA = a.charCount ? Math.exp(a.characterLogScore / a.charCount) * lengthPrior(a.text.length) : 0;
+        const scoreB = b.charCount ? Math.exp(b.characterLogScore / b.charCount) * lengthPrior(b.text.length) : 0;
         return scoreB - scoreA;
       });
       beams = beams.slice(0, 144);
@@ -85,7 +86,7 @@ export function decodePlateCandidates(probabilityRows, alphabet, padChar = '', l
     const text = beam.text.replace(pad, '').replace(/[^A-Z0-9]/g, '');
     if (!text) continue;
     const score = beam.charCount
-      ? Math.exp(beam.logScore / (beam.charCount + (beam.ended ? 1 : 0)))
+      ? Math.exp(beam.characterLogScore / beam.charCount)
       : 0;
     const rank = score * lengthPrior(text.length);
     const previous = unique.get(text);

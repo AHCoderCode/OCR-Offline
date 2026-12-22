@@ -47,9 +47,27 @@
             <small>DEVICE-SUPPORTED IMAGE FORMATS · 30 MB MAX</small>
           </div>
 
-          <button id="liveBtn" class="live-button" type="button">
-            <span class="live-dot"></span>
-            Live
+          <button id="liveBtn" class="live-button" type="button" aria-pressed="false">
+            <span class="live-icon" aria-hidden="true">
+              <svg viewBox="0 0 32 32" fill="none">
+                <rect x="4" y="8" width="24" height="18" rx="4" stroke="currentColor" stroke-width="2"/>
+                <path d="M11 8 13 5h6l2 3" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+                <circle cx="16" cy="17" r="5" stroke="currentColor" stroke-width="2"/>
+              </svg>
+            </span>
+            <span class="live-copy">
+              <strong>Live camera</strong>
+              <small>Open camera and capture a plate photo</small>
+            </span>
+            <span class="live-action">OPEN</span>
+          </button>
+
+          <button id="autoBtn" class="auto-button" type="button" aria-pressed="false">
+            <span class="auto-icon" aria-hidden="true">◎</span>
+            <span class="auto-copy">
+              <strong>Auto recognition</strong>
+              <small>Detect a plate in the camera view and scan it automatically</small>
+            </span>
           </button>
 
           <section id="cameraStage" class="camera-stage hidden" aria-label="Live camera">
@@ -60,7 +78,7 @@
             <p id="cameraHint" class="camera-hint">Position the complete number plate inside the frame.</p>
             <div class="camera-controls">
               <button id="flashBtn" class="camera-control" type="button" disabled>Light unavailable</button>
-              <button id="captureBtn" class="camera-capture" type="button">Capture photo</button>
+              <button id="captureBtn" class="camera-capture" type="button">Capture &amp; detect</button>
               <button id="closeCameraBtn" class="camera-control" type="button">Close</button>
             </div>
           </section>

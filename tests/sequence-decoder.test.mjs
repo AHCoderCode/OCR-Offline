@@ -40,3 +40,20 @@ test('does not append letters after a model padding position', () => {
   const candidates = decodePlateCandidates(rows, alphabet, '_', 16);
   assert.equal(candidates.some((candidate) => candidate.text === 'N44HPG'), false);
 });
+
+
+test('does not count the end padding token as a plate character confidence penalty', () => {
+  const rows = [
+    rowFor('N', .92),
+    rowFor('4', .91),
+    rowFor('4', .90),
+    rowFor('H', .89),
+    rowFor('P', .88),
+    rowFor('G', .87),
+    rowFor('_', .99)
+  ];
+  const candidates = decodePlateCandidates(rows, alphabet, '_', 16);
+  const result = candidates.find((candidate) => candidate.text === 'N44HPG');
+  assert.ok(result);
+  assert.ok(result.character_score > .86);
+});
