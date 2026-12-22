@@ -65,6 +65,7 @@ function clearResults() {
   lastResults = [];
   plateResults.replaceChildren();
   $('emptyState').classList.remove('hidden');
+  $('resultNotice').classList.add('hidden');
   $('emptyState').querySelector('strong').textContent = 'Ready to scan';
   const emptyCaption = $('emptyState').querySelector('span');
   if (emptyCaption) emptyCaption.textContent = '';
@@ -340,6 +341,13 @@ function createPlateCard(plate, index) {
   scorePanel.append(scoreHeader, track);
   card.append(identity, scorePanel);
 
+  if (accuracy !== null && accuracy < 70) {
+    const warning = document.createElement('p');
+    warning.className = 'confidence-warning';
+    warning.textContent = 'Low confidence — check this reading manually.';
+    card.append(warning);
+  }
+
   requestAnimationFrame(() => {
     fill.style.width = (accuracy ?? 0) + '%';
     animateScore(value, accuracy);
@@ -362,6 +370,7 @@ function appendProgressResult(plate, total) {
   const index = lastResults.length;
   lastResults.push(plate);
   $('emptyState').classList.add('hidden');
+  $('resultNotice').classList.add('hidden');
   plateResults.appendChild(createPlateCard(plate, index));
   setResultSummary(lastResults.length + ' of ' + total + ' plates read');
   $('copyBtn').disabled = !lastResults.some((item) => item.text);
@@ -373,11 +382,10 @@ function renderResults(data, options = {}) {
   plateResults.replaceChildren();
 
   if (lastResults.length === 0) {
-    $('emptyState').classList.remove('hidden');
-    $('emptyState').querySelector('strong').textContent = 'No number plate detected';
-    setResultSummary('No visible plate found');
-    $('emptyState').querySelector('span').textContent =
-      "This image is not a number plate.";
+    $('emptyState').classList.add('hidden');
+    $('resultNotice').classList.remove('hidden');
+    setResultSummary('No plate detected');
+    $('resultNotice').textContent = 'This image is not a number plate.';
     showStatus('Scan complete.', 'success');
     $('copyBtn').disabled = true;
     drawPreview([]);
@@ -386,6 +394,7 @@ function renderResults(data, options = {}) {
   }
 
   $('emptyState').classList.add('hidden');
+  $('resultNotice').classList.add('hidden');
   setResultSummary(lastResults.length + (lastResults.length === 1 ? ' plate detected' : ' plates detected'));
   lastResults.forEach((plate, index) => {
     plateResults.appendChild(createPlateCard(plate, index));

@@ -425,3 +425,28 @@ body { background: #050505; }
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
 }
+
+
+.result-notice {
+  margin-top: 12px;
+  padding: 17px 16px;
+  border: 1px solid rgba(255, 133, 133, .42);
+  border-radius: 12px;
+  background: rgba(92, 24, 24, .18);
+  color: #ffaaaa;
+  font-size: 13px;
+  font-weight: 750;
+  line-height: 1.5;
+  text-align: center;
+}
+.confidence-warning {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid rgba(255, 190, 95, .35);
+  border-radius: 9px;
+  background: rgba(100, 65, 18, .18);
+  color: #ffd18a;
+  font-size: 11px;
+  font-weight: 650;
+  line-height: 1.5;
+}

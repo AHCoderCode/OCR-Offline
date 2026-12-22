@@ -930,9 +930,9 @@ async function readPlateRobust(crop, config, onStatus) {
   if ((enhanced.character_score || 0) > (best.character_score || 0)) best = enhanced;
   if ((best.character_score || 0) >= 0.76) return best;
 
-  const angleCandidates = [-15, -10, -6, 6, 10, 15];
+  const angleCandidates = [-30, -25, -20, -15, -10, -6, 6, 10, 15, 20, 25, 30];
   for (const degrees of angleCandidates) {
-    const source = (degrees === -15 || degrees === 15) ? enhancedCrop : crop;
+    const source = Math.abs(degrees) >= 20 ? enhancedCrop : crop;
     const candidate = await readPlate(deskewLabelCrop(source, degrees), config, onStatus);
     if ((candidate.character_score || 0) > (best.character_score || 0)) best = candidate;
     if ((best.character_score || 0) >= 0.76) break;
