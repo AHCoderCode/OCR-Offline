@@ -16,7 +16,7 @@ const URLS = {
   ],
 };
 
-const MAX_IMAGE_PIXELS = 10_000_000;
+const MAX_IMAGE_PIXELS = 6_000_000;
 const CACHE_DB = 'browser-anpr-model-cache';
 const DB_VERSION = 1;
 const STORE = 'models';
@@ -32,7 +32,7 @@ function configureRuntime() {
   if (ortReady) return;
   ort.env.logLevel = 'error';
   ort.env.wasm.numThreads = 1;
-  ort.env.wasm.proxy = false;
+  ort.env.wasm.proxy = true;
 
   const wasmDirectory = new URL(BASE_URL + 'wasm/', window.location.href);
   ort.env.wasm.wasmPaths = {
@@ -771,60 +771,9 @@ function tileStarts(length, tileLength) {
 }
 
 async function detectPlates(image, onStatus) {
-  const panelCandidates = detectAlignedPlatePanels(image);
-  if (panelCandidates.length >= 4) {
-    onStatus?.('Found ' + panelCandidates.length + ' aligned image panels. Reading each candidate…');
-    return panelCandidates;
-  }
-
-  onStatus?.('Scanning the full image…');
-  const full = await detectPlatesSingle(image, onStatus, 0.30);
-  const megapixels = (image.width * image.height) / 1_000_000;
-
-  if (megapixels < 0.85 || image.width < 640 || image.height < 420) {
-    return suppressDuplicateDetections(full);
-  }
-
-  onStatus?.('Checking four overlapping high-detail regions…');
-  const tileWidth = Math.max(1, Math.ceil(image.width * 0.70));
-  const tileHeight = Math.max(1, Math.ceil(image.height * 0.70));
-  const lefts = tileStarts(image.width, tileWidth);
-  const tops = tileStarts(image.height, tileHeight);
-  const combined = [...full];
-  const totalRegions = lefts.length * tops.length;
-  let regionNumber = 0;
-
-  for (const top of tops) {
-    for (const left of lefts) {
-      regionNumber += 1;
-      const box = {
-        x1: left,
-        y1: top,
-        x2: Math.min(image.width, left + tileWidth),
-        y2: Math.min(image.height, top + tileHeight)
-      };
-      if (box.x2 - box.x1 === image.width && box.y2 - box.y1 === image.height) continue;
-
-      onStatus?.('Checking high-detail region ' + regionNumber + ' of ' + totalRegions + '…');
-      const tile = cropCanvas(image, box);
-      if (!tile) continue;
-
-      const regional = await detectPlatesSingle(tile, onStatus, 0.20);
-      for (const item of regional) {
-        combined.push({
-          ...item,
-          box: {
-            x1: item.box.x1 + left,
-            y1: item.box.y1 + top,
-            x2: item.box.x2 + left,
-            y2: item.box.y2 + top
-          }
-        });
-      }
-    }
-  }
-
-  const merged = suppressDuplicateDetections(combined);
+  onStatus?.('Running one optimized full-image detection pass…');
+  const full = await detectPlatesSingle(image, onStatus, 0.32);
+  const merged = suppressDuplicateDetections(full);
   onStatus?.('Found ' + merged.length + ' possible plate regions. Reading each plate…');
   return merged;
 }
@@ -1042,39 +991,15 @@ function mergePasses(first, second) {
 }
 
 async function readPlateRobust(crop, config, onStatus) {
-  const enhanced = enhancedCanvas(crop);
-  const attempts = [
-    { name: 'original', canvas: crop },
-    { name: 'contrast', canvas: enhanced },
-    { name: 'sharpened', canvas: sharpenedCanvas(crop) },
-    { name: 'local-threshold', canvas: adaptiveThresholdCanvas(crop) },
-    { name: 'rotate-minus-30', canvas: deskewLabelCrop(enhanced, -30) },
-    { name: 'rotate-minus-18', canvas: deskewLabelCrop(enhanced, -18) },
-    { name: 'rotate-minus-8', canvas: deskewLabelCrop(crop, -8) },
-    { name: 'rotate-plus-8', canvas: deskewLabelCrop(crop, 8) },
-    { name: 'rotate-plus-18', canvas: deskewLabelCrop(enhanced, 18) },
-    { name: 'rotate-plus-30', canvas: deskewLabelCrop(enhanced, 30) }
-  ];
-
-  const readings = [];
-  let firstError = null;
-
-  for (let index = 0; index < attempts.length; index += 1) {
-    const attempt = attempts[index];
-    onStatus?.('Comparing plate image variants ' + (index + 1) + ' of ' + attempts.length + '…');
-    try {
-      readings.push(await readPlate(attempt.canvas, config, onStatus));
-    } catch (error) {
-      if (!firstError) firstError = error;
-      readings.push({ text: '', character_score: null });
-    }
+  const first = await readPlate(crop, config, onStatus);
+  const normalized = String(first.text || '').replace(/[^A-Z0-9]/gi, '');
+  if (normalized.length >= 4 && Number(first.character_score) >= 0.76) {
+    return aggregatePlateReadings([first]);
   }
 
-  if (!readings.some((item) => item.text)) {
-    throw firstError || new Error('The plate reader could not produce a usable reading.');
-  }
-
-  return aggregatePlateReadings(readings);
+  onStatus?.('Checking one enhanced reading for uncertain characters…');
+  const enhanced = await readPlate(enhancedCanvas(crop), config, onStatus);
+  return aggregatePlateReadings([first, enhanced]);
 }
 
 function expandPlateBox(box, imageWidth, imageHeight) {
