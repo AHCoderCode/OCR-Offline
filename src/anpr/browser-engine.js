@@ -923,17 +923,19 @@ function mergePasses(first, second) {
 
 async function readPlateRobust(crop, config, onStatus) {
   let best = await readPlate(crop, config, onStatus);
-  if (Number.isFinite(best.character_score) && best.character_score >= 0.74) return best;
+  if (Number.isFinite(best.character_score) && best.character_score >= 0.78) return best;
 
-  const enhanced = await readPlate(enhancedCanvas(crop), config, onStatus);
+  const enhancedCrop = enhancedCanvas(crop);
+  const enhanced = await readPlate(enhancedCrop, config, onStatus);
   if ((enhanced.character_score || 0) > (best.character_score || 0)) best = enhanced;
+  if ((best.character_score || 0) >= 0.76) return best;
 
-  if ((best.character_score || 0) < 0.52) {
-    for (const degrees of [-5, 5]) {
-      const candidate = await readPlate(deskewLabelCrop(crop, degrees), config, onStatus);
-      if ((candidate.character_score || 0) > (best.character_score || 0)) best = candidate;
-      if ((best.character_score || 0) >= 0.70) break;
-    }
+  const angleCandidates = [-15, -10, -6, 6, 10, 15];
+  for (const degrees of angleCandidates) {
+    const source = (degrees === -15 || degrees === 15) ? enhancedCrop : crop;
+    const candidate = await readPlate(deskewLabelCrop(source, degrees), config, onStatus);
+    if ((candidate.character_score || 0) > (best.character_score || 0)) best = candidate;
+    if ((best.character_score || 0) >= 0.76) break;
   }
 
   return best;
