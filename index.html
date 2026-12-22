@@ -47,6 +47,24 @@
             <small>DEVICE-SUPPORTED IMAGE FORMATS · 30 MB MAX</small>
           </div>
 
+          <button id="liveBtn" class="live-button" type="button">
+            <span class="live-dot"></span>
+            Live
+          </button>
+
+          <section id="cameraStage" class="camera-stage hidden" aria-label="Live camera">
+            <div class="camera-frame">
+              <video id="cameraVideo" autoplay playsinline muted></video>
+              <span class="camera-guide" aria-hidden="true"></span>
+            </div>
+            <p id="cameraHint" class="camera-hint">Position the complete number plate inside the frame.</p>
+            <div class="camera-controls">
+              <button id="flashBtn" class="camera-control" type="button" disabled>Light unavailable</button>
+              <button id="captureBtn" class="camera-capture" type="button">Capture photo</button>
+              <button id="closeCameraBtn" class="camera-control" type="button">Close</button>
+            </div>
+          </section>
+
           <div id="fileDetails" class="file-details hidden">
             <div class="file-type">IMG</div>
             <div class="file-copy">
@@ -67,7 +85,7 @@
           </div>
 
           <button id="scanBtn" class="primary-btn" type="button" disabled>
-            <span class="button-label">Scan plate</span>
+            <span class="button-label">Detect number plate</span>
             <span class="button-arrow" aria-hidden="true">↗</span>
           </button>
 
