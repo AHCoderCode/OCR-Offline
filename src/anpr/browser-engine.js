@@ -619,7 +619,7 @@ function suppressDuplicateDetections(candidates) {
   const accepted = [];
   const byScore = [...candidates].sort((a, b) => b.detection_score - a.detection_score);
   for (const candidate of byScore) {
-    if (accepted.some((other) => iou(other.box, candidate.box) >= 0.5)) continue;
+    if (accepted.some((other) => iou(other.box, candidate.box) >= 0.38)) continue;
     accepted.push(candidate);
   }
   return accepted.sort((a, b) => a.box.y1 - b.box.y1 || a.box.x1 - b.box.x1);
@@ -1182,6 +1182,55 @@ export async function detectBrowserPlateCandidates(image, onStatus = () => {}) {
   return suppressDuplicateDetections(detections);
 }
 
+export async function readDetectedPlateCrop(image, onStatus = () => {}) {
+  if (!image || !Number.isFinite(image.width) || !Number.isFinite(image.height) ||
+      image.width < 64 || image.height < 24) {
+    throw new Error('The cropped camera image is too small to recognize.');
+  }
+  if (image.width * image.height > MAX_IMAGE_PIXELS) {
+    throw new Error('The cropped camera image exceeds the safe processing size.');
+  }
+
+  onStatus('Reading the detected plate crop…');
+  const config = await loadPlateConfig(onStatus);
+  const reading = await readPlateRobust(image, config, onStatus);
+  const normalized = String(reading.text || '').replace(/[^A-Z0-9]/gi, '');
+  const plates = normalized.length >= 4
+    ? [{
+        text: normalized,
+        character_score: reading.character_score,
+        alternative_texts: reading.alternative_texts || [],
+        box: { x1: 0, y1: 0, x2: image.width, y2: image.height },
+        candidate_source: 'live-camera-detection',
+        human_verification_required: true
+      }]
+    : [];
+
+  return {
+    engine: 'browser-fast-alpr-live-crop',
+    processing_location: 'device',
+    human_verification_required: true,
+    plates
+  };
+}
+
+function isLikelyLowLight(image) {
+  const scale = Math.min(1, 128 / Math.max(image.width, image.height));
+  const sample = resizeCanvas(
+    image,
+    Math.max(1, Math.round(image.width * scale)),
+    Math.max(1, Math.round(image.height * scale))
+  );
+  const data = pixelsOf(sample).data;
+  let total = 0;
+  let count = 0;
+  for (let index = 0; index < data.length; index += 16) {
+    total += data[index] * 0.2126 + data[index + 1] * 0.7152 + data[index + 2] * 0.0722;
+    count += 1;
+  }
+  return count > 0 && total / count < 92;
+}
+
 export async function preloadBrowserAnpr(onStatus = () => {}) {
   onStatus('Preparing the plate detector and plate reader…');
   await Promise.all([
@@ -1211,8 +1260,8 @@ export async function runBrowserAnpr(file, onStatus = () => {}, preDecodedImage 
   const config = await loadPlateConfig(onStatus);
   let plates = await runRecognitionPass(image, config, onStatus, onPlateResult);
 
-  if (!plates.length) {
-    onStatus('No candidates found yet. Trying one low-light recovery pass…');
+  if (!plates.length && isLikelyLowLight(image)) {
+    onStatus('No plate found in the first pass. Trying a low-light recovery pass…');
     plates = await runRecognitionPass(enhancedCanvas(image), config, onStatus, onPlateResult);
   }
 
