@@ -760,8 +760,12 @@ $('removeBtn').addEventListener('click', () => {
 scanBtn.addEventListener('click', recognizePlate);
 $('copyBtn').addEventListener('click', copyResults);
 $('liveBtn').addEventListener('click', () => {
-  if (cameraStream) stopLiveCamera();
-  else openLiveCamera();
+  if (cameraStream) {
+    stopLiveCamera();
+    showStatus('Live camera closed.');
+  } else {
+    openLiveCamera();
+  }
 });
 $('flashBtn').addEventListener('click', toggleCameraLight);
 $('captureBtn').addEventListener('click', captureLivePhoto);

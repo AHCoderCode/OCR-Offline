@@ -549,7 +549,7 @@ body { background: #050505; }
 }
 .camera-controls {
   display: grid;
-  grid-template-columns: 1fr 1.2fr .7fr;
+  grid-template-columns: 1fr 1.2fr;
   gap: 7px;
 }
 .camera-control, .camera-capture {
