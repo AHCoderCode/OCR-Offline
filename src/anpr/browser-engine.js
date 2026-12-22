@@ -36,8 +36,8 @@ function configureRuntime() {
 
   const wasmDirectory = new URL(BASE_URL + 'wasm/', window.location.href);
   ort.env.wasm.wasmPaths = {
-    wasm: new URL('ort-wasm-simd.wasm', wasmDirectory).toString(),
-    mjs: new URL('ort-wasm-simd.mjs', wasmDirectory).toString()
+    wasm: new URL('ort-wasm-simd-threaded.wasm', wasmDirectory).toString(),
+    mjs: new URL('ort-wasm-simd-threaded.mjs', wasmDirectory).toString()
   };
   ortReady = true;
 }
@@ -246,7 +246,7 @@ async function getSession(url, label, onStatus) {
     const detail = readableRuntimeError(error);
     if (/wasm|backend|runtime|worker/i.test(detail)) {
       throw new Error(
-        'The offline ONNX runtime could not start. The APK must contain matching ort-wasm-simd-threaded.mjs and ort-wasm-simd-threaded.wasm files in its wasm folder. ' +
+        'The offline ONNX runtime could not start. The APK is missing the matching ONNX Runtime WebAssembly files. ' +
         'Runtime detail: ' + detail
       );
     }
