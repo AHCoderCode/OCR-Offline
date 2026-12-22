@@ -60,12 +60,12 @@ export function aggregatePlateReadings(readings) {
   const winner = ranked[0];
   const consensus = attempts.length ? winner.count / attempts.length : 0;
   const rawScore = winner.averageScore;
-  const reliability = rawScore * (0.35 + 0.65 * consensus) * winner.completeness;
+  const modelCharacterScore = Math.max(0, Math.min(1, rawScore));
 
   return {
     text: winner.text,
-    character_score: Math.max(0, Math.min(1, reliability)),
-    raw_character_score: Math.max(0, Math.min(1, rawScore)),
+    character_score: modelCharacterScore,
+    raw_character_score: modelCharacterScore,
     recognition_consensus: consensus,
     candidate_count: attempts.length,
     alternative_texts: ranked.slice(1, 5).map((item) => item.text)
