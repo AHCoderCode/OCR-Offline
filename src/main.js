@@ -1,5 +1,6 @@
 import './style.css';
 import { canReadDirectPlateCrop, getDetectionCropBounds, getGuideCropBounds } from './anpr/camera-crop.js';
+import { deduplicatePlateResults } from './anpr/result-deduplication.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -759,7 +760,7 @@ function appendProgressResult(plate, total) {
 }
 
 function renderResults(data, options = {}) {
-  lastResults = Array.isArray(data.plates) ? data.plates : [];
+  lastResults = deduplicatePlateResults(data.plates);
   plateResults.replaceChildren();
 
   if (lastResults.length === 0) {

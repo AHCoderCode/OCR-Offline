@@ -7,6 +7,7 @@ import { aggregatePlateReadings } from './recognition-quality.js';
 import { estimateTextSkewDegrees, estimatePlateSurfaceGeometry } from './image-geometry.js';
 import { decodePlateCandidates } from './sequence-decoder.js';
 import { overlapsSamePlateRegion } from './detection-geometry.js';
+import { deduplicatePlateResults } from './result-deduplication.js';
 
 const BASE_URL = import.meta.env.BASE_URL || './';
 const localAsset = (path) => new URL(BASE_URL + path, window.location.href).toString();
@@ -1265,6 +1266,8 @@ export async function runBrowserAnpr(file, onStatus = () => {}, preDecodedImage 
     onStatus('No plate found in the first pass. Trying a low-light recovery pass…');
     plates = await runRecognitionPass(enhancedCanvas(image), config, onStatus, onPlateResult);
   }
+
+  plates = deduplicatePlateResults(plates);
 
   return {
     engine: 'browser-fast-alpr-grid-aware',
