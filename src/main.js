@@ -1,0 +1,523 @@
+import './style.css';
+
+const $ = (id) => document.getElementById(id);
+
+const fileInput = $('fileInput');
+const dropZone = $('dropZone');
+const fileDetails = $('fileDetails');
+const uploadStatus = $('uploadStatus');
+const scanBtn = $('scanBtn');
+const canvas = $('previewCanvas');
+const previewStage = $('previewStage');
+const plateResults = $('plateResults');
+
+const MAX_UPLOAD_BYTES = 30 * 1024 * 1024;
+
+let selectedFile = null;
+let previewUrl = null;
+let previewImage = null;
+let isProcessing = false;
+let isWarming = false;
+let modelsReady = false;
+let warmupPromise = null;
+let lastResults = [];
+let activeRunToken = 0;
+let previewVersion = 0;
+let toastTimer = null;
+
+function showToast(message) {
+  const toast = $('toast');
+  toast.textContent = message;
+  toast.classList.add('show');
+
+  window.clearTimeout(toastTimer);
+  toastTimer = window.setTimeout(() => {
+    toast.classList.remove('show');
+  }, 2600);
+}
+
+function showStatus(message, type = '') {
+  uploadStatus.textContent = message;
+  uploadStatus.className = 'status-line' + (type ? ' ' + type : '');
+}
+
+function setResultSummary(message) {
+  const summary = $('resultSummary');
+  if (summary) summary.textContent = message;
+}
+
+function setBusy(busy) {
+  isProcessing = busy;
+  scanBtn.disabled = busy || isWarming || !selectedFile;
+  fileInput.disabled = busy;
+  dropZone.setAttribute('aria-disabled', busy ? 'true' : 'false');
+  $('removeBtn').disabled = busy;
+
+  $('processingLine').classList.toggle('hidden', !busy);
+  scanBtn.querySelector('.button-label').textContent = busy
+    ? 'Recognizing plates…'
+    : 'Detect number plate';
+
+  scanBtn.querySelector('.button-arrow').classList.toggle('hidden', busy);
+}
+
+function clearResults() {
+  lastResults = [];
+  plateResults.replaceChildren();
+  $('emptyState').classList.remove('hidden');
+  $('resultNotice').classList.add('hidden');
+  $('emptyState').querySelector('strong').textContent = 'Ready to scan';
+  const emptyCaption = $('emptyState').querySelector('span');
+  if (emptyCaption) emptyCaption.textContent = '';
+  setResultSummary('');
+  $('copyBtn').disabled = true;
+}
+function releasePreview() {
+  previewVersion += 1;
+  previewImage = null;
+
+  if (previewUrl) {
+    URL.revokeObjectURL(previewUrl);
+    previewUrl = null;
+  }
+
+  const context = canvas.getContext('2d');
+  context.clearRect(0, 0, canvas.width, canvas.height);
+  canvas.width = 0;
+  canvas.height = 0;
+  previewStage.classList.add('hidden');
+}
+
+function clearImage(showMessage = true, clearSaved = true) {
+  activeRunToken += 1;
+  releasePreview();
+  selectedFile = null;
+  fileInput.value = '';
+  fileDetails.classList.add('hidden');
+  $('fileName').textContent = 'No image selected';
+  $('fileSize').textContent = '';
+  scanBtn.disabled = true;
+  clearResults();
+
+  if (clearSaved) {
+    import('./anpr/browser-engine.js')
+      .then(({ clearBrowserState }) => clearBrowserState())
+      .catch((error) => console.warn('Could not clear saved browser session:', error));
+  }
+
+  if (showMessage) {
+    showStatus('Image removed.');
+  } else {
+    showStatus('No image selected.');
+  }
+}
+
+function formatSize(bytes) {
+  return (bytes / 1024).toFixed(1) + ' KB';
+}
+
+async function drawPreview(plates = []) {
+  if (!selectedFile) return;
+
+  const version = previewVersion;
+  try {
+    if (!previewImage) {
+      const { decodeImageFile } = await import('./anpr/browser-engine.js');
+      previewImage = await decodeImageFile(selectedFile);
+    }
+    if (version !== previewVersion) return;
+
+    canvas.width = previewImage.width;
+    canvas.height = previewImage.height;
+    const context = canvas.getContext('2d');
+    context.drawImage(previewImage, 0, 0);
+
+    context.lineWidth = Math.max(3, Math.round(previewImage.width / 650));
+    context.font = 'bold ' + Math.max(18, Math.round(previewImage.width / 55)) + 'px Arial';
+
+    for (let index = 0; index < plates.length; index += 1) {
+      const plate = plates[index];
+      if (!plate.box) continue;
+
+      const x1 = Number(plate.box.x1);
+      const y1 = Number(plate.box.y1);
+      const x2 = Number(plate.box.x2);
+      const y2 = Number(plate.box.y2);
+      if (![x1, y1, x2, y2].every(Number.isFinite)) continue;
+
+      context.strokeStyle = '#d9e2f1';
+      context.strokeRect(x1, y1, x2 - x1, y2 - y1);
+
+      const label = 'PLATE ' + (index + 1) + ' · ' + (plate.text || 'UNREADABLE');
+      const labelWidth = context.measureText(label).width + 18;
+      const labelHeight = Math.max(28, Math.round(previewImage.width / 35));
+      const labelY = Math.max(labelHeight, y1);
+      context.fillStyle = '#283448';
+      context.fillRect(x1, labelY - labelHeight, labelWidth, labelHeight);
+      context.fillStyle = '#ffffff';
+      context.fillText(label, x1 + 9, labelY - Math.round(labelHeight * 0.27));
+    }
+
+    $('imageDimensions').textContent = previewImage.width + ' × ' + previewImage.height;
+    previewStage.classList.remove('hidden');
+  } catch (error) {
+    if (version === previewVersion) {
+      showStatus(error.message || 'This image could not be previewed on this device.', 'error');
+    }
+  }
+}
+async function persistCurrentState() {
+  if (!selectedFile) return;
+  try {
+    const { saveBrowserState } = await import('./anpr/browser-engine.js');
+    await saveBrowserState(selectedFile, lastResults);
+  } catch (error) {
+    console.warn('Could not save the current browser session:', error);
+  }
+}
+
+async function restoreSavedSession() {
+  try {
+    const { restoreBrowserState } = await import('./anpr/browser-engine.js');
+    const saved = await restoreBrowserState();
+    if (!saved?.file || !(saved.file instanceof Blob)) return;
+
+    selectedFile = saved.file;
+    previewUrl = URL.createObjectURL(saved.file);
+    $('fileName').textContent = saved.file.name || 'Restored vehicle image';
+    $('fileSize').textContent = formatSize(saved.file.size || 0);
+    fileDetails.classList.remove('hidden');
+    scanBtn.disabled = isWarming || !modelsReady;
+
+    const savedPlates = Array.isArray(saved.plates) ? saved.plates : [];
+    if (savedPlates.length) {
+      renderResults({ plates: savedPlates });
+      showStatus('Restored your previous image and recognition results from this browser.', 'success');
+    } else {
+      showStatus('Your previous image has been restored from this browser.', 'success');
+      setResultSummary('Image restored');
+      drawPreview();
+    }
+  } catch (error) {
+    console.warn('Could not restore the saved browser session:', error);
+  }
+}
+
+async function startModelWarmup() {
+  if (modelsReady) return true;
+  if (warmupPromise) return warmupPromise;
+
+  isWarming = true;
+  scanBtn.disabled = true;
+  showStatus('Loading the compact plate detector and plate reader.');
+
+  warmupPromise = import('./anpr/browser-engine.js')
+    .then(({ preloadBrowserAnpr }) => preloadBrowserAnpr((message) => {
+      if (selectedFile && !isProcessing) showStatus(message);
+    }))
+    .then(() => {
+      modelsReady = true;
+      if (selectedFile) {
+        showStatus('Plate models are ready. You can now scan; the models stay saved in this browser.', 'success');
+      }
+      return true;
+    })
+    .catch((error) => {
+      modelsReady = false;
+      console.warn('Recognition model preparation failed:', error);
+      if (selectedFile) {
+        showStatus('Model preparation failed: ' + (error.message || 'Please check the connection and retry.'), 'error');
+      }
+      return false;
+    })
+    .finally(() => {
+      isWarming = false;
+      warmupPromise = null;
+      scanBtn.disabled = isProcessing || !selectedFile;
+    });
+
+  return warmupPromise;
+}
+
+function handleFile(file) {
+  if (!file || isProcessing) return;
+
+  if (file.size > MAX_UPLOAD_BYTES) {
+    showStatus('This image is larger than 30 MB. Choose a smaller image.', 'error');
+    return;
+  }
+
+  if (file.size === 0) {
+    showStatus('The selected image is empty.', 'error');
+    return;
+  }
+
+  clearImage(false, false);
+
+  selectedFile = file;
+  previewUrl = URL.createObjectURL(file);
+
+  $('fileName').textContent = file.name;
+  $('fileSize').textContent = formatSize(file.size);
+  fileDetails.classList.remove('hidden');
+
+  scanBtn.disabled = isWarming || !modelsReady;
+  showStatus('Image ready. Preparing the compact plate models…');
+  setResultSummary('Ready to recognize');
+  drawPreview();
+  persistCurrentState();
+  startModelWarmup();
+}
+
+function modelScorePercent(plate) {
+  const value = typeof plate.character_score === 'number' && Number.isFinite(plate.character_score)
+    ? plate.character_score
+    : null;
+  if (typeof value !== 'number' || !Number.isFinite(value)) return null;
+  return Math.round(Math.max(0, Math.min(1, value)) * 100);
+}
+
+function animateScore(valueElement, target) {
+  if (target === null) {
+    valueElement.textContent = '—';
+    return;
+  }
+  const duration = 620;
+  const started = performance.now();
+  const tick = (now) => {
+    const progress = Math.min(1, (now - started) / duration);
+    const eased = 1 - Math.pow(1 - progress, 3);
+    valueElement.textContent = Math.round(target * eased) + '%';
+    if (progress < 1) requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+}
+
+function createPlateCard(plate, index) {
+  const card = document.createElement('article');
+  card.className = 'plate-card';
+
+  const identity = document.createElement('div');
+  identity.className = 'plate-identity';
+
+  const ordinal = document.createElement('span');
+  ordinal.className = 'plate-ordinal';
+  ordinal.textContent = 'PLATE ' + (index + 1);
+
+  const text = document.createElement('div');
+  text.className = 'plate-number';
+  text.textContent = plate.text || '—';
+  identity.append(ordinal, text);
+
+  const accuracy = modelScorePercent(plate);
+  const scorePanel = document.createElement('div');
+  scorePanel.className = 'score-panel';
+
+  const scoreHeader = document.createElement('div');
+  scoreHeader.className = 'score-header';
+
+  const label = document.createElement('span');
+  label.className = 'score-label';
+  label.textContent = 'READING RELIABILITY · EST.';
+
+  const value = document.createElement('strong');
+  value.className = 'score-value';
+  value.textContent = accuracy === null ? '—' : '0%';
+
+  scoreHeader.append(label, value);
+
+  const track = document.createElement('div');
+  track.className = 'score-track';
+  track.setAttribute('role', 'progressbar');
+  track.setAttribute('aria-label', 'Model score');
+  track.setAttribute('aria-valuemin', '0');
+  track.setAttribute('aria-valuemax', '100');
+  track.setAttribute('aria-valuenow', String(accuracy ?? 0));
+
+  const fill = document.createElement('span');
+  fill.className = 'score-fill';
+  fill.style.width = '0%';
+  track.append(fill);
+  scorePanel.append(scoreHeader, track);
+  card.append(identity, scorePanel);
+
+  const scoreNote = document.createElement('p');
+  scoreNote.className = 'score-note';
+  scoreNote.textContent = 'Estimated from agreement across image variants; not a verified probability.';
+  card.append(scoreNote);
+
+  if (accuracy !== null && accuracy < 70) {
+    const warning = document.createElement('p');
+    warning.className = 'confidence-warning';
+    warning.textContent = 'Uncertain reading — verify every character against the original image.';
+    card.append(warning);
+  }
+
+  requestAnimationFrame(() => {
+    fill.style.width = (accuracy ?? 0) + '%';
+    animateScore(value, accuracy);
+  });
+
+  const alternatives = Array.isArray(plate.alternative_texts)
+    ? [...new Set(plate.alternative_texts.filter((value) => value && value !== plate.text))]
+    : [];
+  if (alternatives.length) {
+    const alternateReadings = document.createElement('p');
+    alternateReadings.className = 'plate-alternatives';
+    alternateReadings.textContent = 'Other model readings: ' + alternatives.join(' · ');
+    card.append(alternateReadings);
+  }
+
+  return card;
+}
+
+function appendProgressResult(plate, total) {
+  const index = lastResults.length;
+  lastResults.push(plate);
+  $('emptyState').classList.add('hidden');
+  $('resultNotice').classList.add('hidden');
+  plateResults.appendChild(createPlateCard(plate, index));
+  setResultSummary(lastResults.length + ' of ' + total + ' plates read');
+  $('copyBtn').disabled = !lastResults.some((item) => item.text);
+  showStatus('Reading plates… ' + lastResults.length + ' of ' + total);
+}
+
+function renderResults(data, options = {}) {
+  lastResults = Array.isArray(data.plates) ? data.plates : [];
+  plateResults.replaceChildren();
+
+  if (lastResults.length === 0) {
+    $('emptyState').classList.add('hidden');
+    $('resultNotice').classList.remove('hidden');
+    setResultSummary('No plate detected');
+    $('resultNotice').textContent = 'This image is not a number plate.';
+    showStatus('Scan complete.', 'success');
+    $('copyBtn').disabled = true;
+    drawPreview([]);
+    persistCurrentState();
+    return;
+  }
+
+  $('emptyState').classList.add('hidden');
+  $('resultNotice').classList.add('hidden');
+  setResultSummary(lastResults.length + (lastResults.length === 1 ? ' plate detected' : ' plates detected'));
+  lastResults.forEach((plate, index) => {
+    plateResults.appendChild(createPlateCard(plate, index));
+  });
+
+  $('copyBtn').disabled = !lastResults.some((plate) => plate.text);
+  if (!options.partial) {
+    showStatus('Scan complete.', 'success');
+    drawPreview(lastResults);
+    persistCurrentState();
+  }
+}
+
+async function recognizePlate() {
+  if (!selectedFile || isProcessing) return;
+  if (!modelsReady) {
+    const ready = await startModelWarmup();
+    if (!ready || !modelsReady) return;
+  }
+
+  const fileForRun = selectedFile;
+  const runToken = ++activeRunToken;
+  clearResults();
+  setBusy(true);
+  showStatus('Scanning…');
+
+  try {
+    const { runBrowserAnpr } = await import('./anpr/browser-engine.js');
+    const result = await runBrowserAnpr(
+      fileForRun,
+      (message) => {
+        if (runToken !== activeRunToken) return;
+        $('processingText').textContent = message;
+        showStatus(message);
+      },
+      previewImage,
+      (plate, completed, total) => {
+        if (runToken !== activeRunToken) return;
+        appendProgressResult(plate, total);
+      }
+    );
+
+    if (runToken !== activeRunToken) return;
+    renderResults(result);
+    if (lastResults.length > 0) showToast('Scan complete');
+  } catch (error) {
+    if (runToken !== activeRunToken) return;
+    console.error('Number-plate recognition error:', error);
+    showStatus(error.message || 'Scan failed.', 'error');
+    showToast('Scan failed');
+  } finally {
+    if (runToken === activeRunToken) setBusy(false);
+  }
+}
+
+function resultText() {
+  return lastResults
+    .map((plate) => String(plate.text || '').trim())
+    .filter(Boolean)
+    .join('\n');
+}
+
+async function copyResults() {
+  const text = resultText();
+  if (!text.trim()) return;
+
+  try {
+    await navigator.clipboard.writeText(text);
+    showToast('Copied');
+  } catch {
+    showToast('Copy unavailable');
+  }
+}
+
+dropZone.addEventListener('click', () => {
+  if (!isProcessing) fileInput.click();
+});
+
+dropZone.addEventListener('keydown', (event) => {
+  if (event.key === 'Enter' || event.key === ' ') {
+    event.preventDefault();
+    if (!isProcessing) fileInput.click();
+  }
+});
+
+fileInput.addEventListener('change', (event) => {
+  handleFile(event.currentTarget.files && event.currentTarget.files[0]);
+  event.currentTarget.value = '';
+});
+
+dropZone.addEventListener('dragover', (event) => {
+  event.preventDefault();
+  if (!isProcessing) dropZone.classList.add('dragging');
+});
+
+dropZone.addEventListener('dragleave', () => {
+  dropZone.classList.remove('dragging');
+});
+
+dropZone.addEventListener('drop', (event) => {
+  event.preventDefault();
+  dropZone.classList.remove('dragging');
+
+  if (!isProcessing && event.dataTransfer.files.length > 0) {
+    handleFile(event.dataTransfer.files[0]);
+  }
+});
+
+$('removeBtn').addEventListener('click', () => {
+  if (!isProcessing) clearImage(true);
+});
+
+scanBtn.addEventListener('click', recognizePlate);
+$('copyBtn').addEventListener('click', copyResults);
+
+restoreSavedSession();
+startModelWarmup();
+
+window.addEventListener('beforeunload', () => {
+  if (previewUrl) URL.revokeObjectURL(previewUrl);
+});
