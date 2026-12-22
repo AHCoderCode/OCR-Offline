@@ -1007,7 +1007,7 @@ function decodePlate(outputs, config, session) {
   };
 }
 
-async function readPlate(async function readPlate(crop, config, onStatus) {
+async function readPlate(crop, config, onStatus) {
   const session = await getSession(URLS.plateModel, 'Plate character recognition', onStatus);
   const tensor = makePlateOcrInput(crop, config);
   const outputs = await session.run({ [session.inputNames[0]]: tensor });
@@ -1077,7 +1077,7 @@ async function readPlateRobust(crop, config, onStatus) {
   return aggregatePlateReadings(readings);
 }
 
-function expandPlateBox(function expandPlateBox(box, imageWidth, imageHeight) {
+function expandPlateBox(box, imageWidth, imageHeight) {
   const width = Math.max(1, box.x2 - box.x1);
   const height = Math.max(1, box.y2 - box.y1);
   const horizontalPadding = Math.max(2, width * 0.07);
