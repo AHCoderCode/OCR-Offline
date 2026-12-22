@@ -24,9 +24,6 @@ let lastResults = [];
 let activeRunToken = 0;
 let previewVersion = 0;
 let toastTimer = null;
-let cameraStream = null;
-let cameraTrack = null;
-let torchEnabled = false;
 
 function showToast(message) {
   const toast = $('toast');
@@ -92,7 +89,6 @@ function releasePreview() {
 }
 
 function clearImage(showMessage = true, clearSaved = true) {
-  stopLiveCamera();
   activeRunToken += 1;
   releasePreview();
   selectedFile = null;
@@ -245,7 +241,6 @@ async function startModelWarmup() {
 
 function handleFile(file) {
   if (!file || isProcessing) return;
-  stopLiveCamera();
 
   if (file.size > MAX_UPLOAD_BYTES) {
     showStatus('This image is larger than 30 MB. Choose a smaller image.', 'error');
@@ -272,124 +267,6 @@ function handleFile(file) {
   drawPreview();
   persistCurrentState();
   startModelWarmup();
-}
-
-
-async function stopLiveCamera() {
-  torchEnabled = false;
-  if (cameraStream) {
-    for (const track of cameraStream.getTracks()) track.stop();
-    cameraStream = null;
-  }
-  cameraTrack = null;
-  const video = $('cameraVideo');
-  if (video) video.srcObject = null;
-  const stage = $('cameraStage');
-  if (stage) stage.classList.add('hidden');
-  const flash = $('flashBtn');
-  if (flash) {
-    flash.disabled = true;
-    flash.textContent = 'Light unavailable';
-  }
-  const live = $('liveBtn');
-  if (live) live.textContent = 'Live';
-}
-
-async function openLiveCamera() {
-  if (isProcessing) return;
-  if (!navigator.mediaDevices?.getUserMedia) {
-    showStatus('Live camera is not available in this app environment.', 'error');
-    return;
-  }
-
-  await stopLiveCamera();
-  showStatus('Requesting camera access…');
-  try {
-    cameraStream = await navigator.mediaDevices.getUserMedia({
-      audio: false,
-      video: {
-        facingMode: { ideal: 'environment' },
-        width: { ideal: 1920 },
-        height: { ideal: 1080 }
-      }
-    });
-
-    const video = $('cameraVideo');
-    video.srcObject = cameraStream;
-    await video.play();
-
-    cameraTrack = cameraStream.getVideoTracks()[0] || null;
-    let capabilities = {};
-    try {
-      capabilities = cameraTrack?.getCapabilities?.() || {};
-    } catch {
-      capabilities = {};
-    }
-
-    const flash = $('flashBtn');
-    flash.disabled = !capabilities.torch;
-    flash.textContent = capabilities.torch ? 'Turn light on' : 'Light unavailable';
-    $('cameraHint').textContent = capabilities.torch
-      ? 'Position the complete number plate inside the frame. Flashlight is available.'
-      : 'Position the complete number plate inside the frame. This camera does not expose a flashlight control.';
-
-    $('cameraStage').classList.remove('hidden');
-    $('liveBtn').textContent = 'Close Live';
-    showStatus('Live camera is ready. Capture a photo, then detect the number plate.', 'success');
-  } catch (error) {
-    await stopLiveCamera();
-    const message = error?.name === 'NotAllowedError'
-      ? 'Camera permission was not granted.'
-      : error?.name === 'NotFoundError'
-        ? 'No rear or front camera was found on this device.'
-        : error?.message || 'The live camera could not be started.';
-    showStatus(message, 'error');
-  }
-}
-
-async function toggleCameraLight() {
-  if (!cameraTrack) return;
-  const flash = $('flashBtn');
-  try {
-    const next = !torchEnabled;
-    await cameraTrack.applyConstraints({ advanced: [{ torch: next }] });
-    torchEnabled = next;
-    flash.textContent = torchEnabled ? 'Turn light off' : 'Turn light on';
-  } catch (error) {
-    torchEnabled = false;
-    flash.textContent = 'Light unavailable';
-    flash.disabled = true;
-    showStatus('The camera opened, but this device does not support flashlight control here.', 'error');
-  }
-}
-
-async function captureLivePhoto() {
-  const video = $('cameraVideo');
-  if (!cameraStream || !video.videoWidth || !video.videoHeight) {
-    showStatus('The camera is not ready yet. Try again in a moment.', 'error');
-    return;
-  }
-
-  const captureCanvas = document.createElement('canvas');
-  captureCanvas.width = video.videoWidth;
-  captureCanvas.height = video.videoHeight;
-  const context = captureCanvas.getContext('2d');
-  if (!context) {
-    showStatus('The camera photo could not be prepared.', 'error');
-    return;
-  }
-
-  context.drawImage(video, 0, 0, captureCanvas.width, captureCanvas.height);
-  const blob = await new Promise((resolve) => captureCanvas.toBlob(resolve, 'image/jpeg', 0.94));
-  if (!blob || blob.size === 0) {
-    showStatus('The camera photo could not be saved. Please capture it again.', 'error');
-    return;
-  }
-
-  const file = new File([blob], 'live-capture-' + Date.now() + '.jpg', { type: 'image/jpeg' });
-  await stopLiveCamera();
-  handleFile(file);
-  showToast('Photo captured. Press Detect number plate.');
 }
 
 function modelScorePercent(plate) {
@@ -472,7 +349,7 @@ function createPlateCard(plate, index) {
   if (accuracy !== null && accuracy < 70) {
     const warning = document.createElement('p');
     warning.className = 'confidence-warning';
-    warning.textContent = 'Unsure about this number plate.';
+    warning.textContent = 'Uncertain reading — verify every character against the original image.';
     card.append(warning);
   }
 
@@ -480,6 +357,16 @@ function createPlateCard(plate, index) {
     fill.style.width = (accuracy ?? 0) + '%';
     animateScore(value, accuracy);
   });
+
+  const alternatives = Array.isArray(plate.alternative_texts)
+    ? [...new Set(plate.alternative_texts.filter((value) => value && value !== plate.text))]
+    : [];
+  if (alternatives.length) {
+    const alternateReadings = document.createElement('p');
+    alternateReadings.className = 'plate-alternatives';
+    alternateReadings.textContent = 'Other model readings: ' + alternatives.join(' · ');
+    card.append(alternateReadings);
+  }
 
   return card;
 }
@@ -627,18 +514,10 @@ $('removeBtn').addEventListener('click', () => {
 
 scanBtn.addEventListener('click', recognizePlate);
 $('copyBtn').addEventListener('click', copyResults);
-$('liveBtn').addEventListener('click', () => {
-  if (cameraStream) stopLiveCamera();
-  else openLiveCamera();
-});
-$('flashBtn').addEventListener('click', toggleCameraLight);
-$('captureBtn').addEventListener('click', captureLivePhoto);
-$('closeCameraBtn').addEventListener('click', stopLiveCamera);
 
 restoreSavedSession();
 startModelWarmup();
 
 window.addEventListener('beforeunload', () => {
-  stopLiveCamera();
   if (previewUrl) URL.revokeObjectURL(previewUrl);
 });

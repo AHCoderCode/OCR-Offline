@@ -5,7 +5,6 @@ const NativeImageDecoder = registerPlugin('NativeImageDecoder');
 import { parse as parseYaml } from 'yaml';
 import { aggregatePlateReadings } from './recognition-quality.js';
 import { estimateTextSkewDegrees, estimatePlateSurfaceGeometry } from './image-geometry.js';
-import { decodePlateCandidates } from './sequence-decoder.js';
 
 const BASE_URL = import.meta.env.BASE_URL || './';
 const localAsset = (path) => new URL(BASE_URL + path, window.location.href).toString();
@@ -959,52 +958,72 @@ function decodePlate(outputs, config, session) {
     throw new Error('Plate OCR returned an unsupported model output.');
   }
 
-  const probabilityRows = [];
+  const chars = [];
+  const scores = [];
+  const padChar = String(config.pad_char || '');
+
   for (let slot = 0; slot < slots; slot += 1) {
     const offset = slot * vocab;
     let maximum = -Infinity;
     let minimum = Infinity;
     let sum = 0;
-    const row = new Float64Array(vocab);
 
     for (let j = 0; j < vocab; j += 1) {
       const value = Number(data[offset + j]);
-      row[j] = value;
       maximum = Math.max(maximum, value);
       minimum = Math.min(minimum, value);
       sum += value;
     }
 
     const looksLikeProbabilities =
-      minimum >= 0 && maximum <= 1.001 && sum >= 0.85 && sum <= 1.15;
+      minimum >= 0 &&
+      maximum <= 1.001 &&
+      sum >= 0.85 &&
+      sum <= 1.15;
+
+    let bestIndex = 0;
+    let best = -Infinity;
 
     if (looksLikeProbabilities) {
-      for (let j = 0; j < vocab; j += 1) row[j] = Math.max(1e-8, row[j] / sum);
+      for (let j = 0; j < vocab; j += 1) {
+        const value = Number(data[offset + j]);
+        if (value > best) {
+          best = value;
+          bestIndex = j;
+        }
+      }
     } else {
       let denominator = 0;
-      for (let j = 0; j < vocab; j += 1) denominator += Math.exp(row[j] - maximum);
-      for (let j = 0; j < vocab; j += 1) row[j] = Math.exp(row[j] - maximum) / denominator;
+      for (let j = 0; j < vocab; j += 1) {
+        denominator += Math.exp(Number(data[offset + j]) - maximum);
+      }
+      for (let j = 0; j < vocab; j += 1) {
+        const probability = Math.exp(Number(data[offset + j]) - maximum) / denominator;
+        if (probability > best) {
+          best = probability;
+          bestIndex = j;
+        }
+      }
     }
-    probabilityRows.push(row);
+
+    const character = String(alphabet[bestIndex] ?? '');
+    chars.push(character);
+    if (!padChar || character !== padChar) {
+      scores.push(Math.max(0, Math.min(1, best)));
+    }
   }
 
-  const candidates = decodePlateCandidates(
-    probabilityRows,
-    alphabet,
-    String(config.pad_char || ''),
-    16
-  );
-  if (!candidates.length) {
-    throw new Error('Plate OCR did not produce a readable character sequence.');
+  let text = chars.join('');
+  if (padChar) {
+    while (text.endsWith(padChar)) text = text.slice(0, -padChar.length);
   }
 
-  const selected = candidates[0];
   return {
-    text: selected.text,
-    character_score: selected.character_score,
-    candidate_texts: candidates
+    text,
+    character_score: scores.length ? scores.reduce((sum, value) => sum + value, 0) / scores.length : null
   };
 }
+
 async function readPlate(crop, config, onStatus) {
   const session = await getSession(URLS.plateModel, 'Plate character recognition', onStatus);
   const tensor = makePlateOcrInput(crop, config);
@@ -1067,15 +1086,7 @@ async function readPlateRobust(crop, config, onStatus, validateAlignment = false
     onStatus?.('Correcting residual plate rotation…');
     readings.push(await readPlate(deskewLabelCrop(crop, -skewDegrees), config, onStatus));
   }
-  const candidateReadings = readings.flatMap((reading) =>
-    Array.isArray(reading.candidate_texts) && reading.candidate_texts.length
-      ? reading.candidate_texts.slice(0, 10)
-      : [reading]
-  );
-  return {
-    ...aggregatePlateReadings(candidateReadings),
-    candidate_texts: candidateReadings
-  };
+  return aggregatePlateReadings(readings);
 }
 
 function expandPlateBox(box, imageWidth, imageHeight) {
@@ -1148,12 +1159,7 @@ async function runRecognitionPass(image, config, onStatus, onPlateResult = () =>
     }
     readings.push(await readPlateRobust(originalCrop, config, onStatus));
 
-    const candidateReadings = readings.flatMap((reading) =>
-      Array.isArray(reading.candidate_texts) && reading.candidate_texts.length
-        ? reading.candidate_texts.slice(0, 10)
-        : [reading]
-    );
-    const text = aggregatePlateReadings(candidateReadings);
+    const text = aggregatePlateReadings(readings);
     const fallbackBox = detection.box.x2 - detection.box.x1 < image.width * 0.58
       ? expandPartialPlateBox(detection.box, image.width, image.height)
       : expandedBox;

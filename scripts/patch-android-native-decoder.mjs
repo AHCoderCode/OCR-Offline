@@ -31,8 +31,8 @@ if (!manifest.includes('android.permission.CAMERA')) {
   const applicationTag = manifest.indexOf('<application');
   if (applicationTag < 0) throw new Error('Android manifest has no application element.');
   manifest = manifest.slice(0, applicationTag) +
-    '    <uses-permission android:name="android.permission.CAMERA" />\\n' +
-    '    <uses-feature android:name="android.hardware.camera" android:required="false" />\\n\\n' +
+    '    <uses-permission android:name="android.permission.CAMERA" />\n' +
+    '    <uses-feature android:name="android.hardware.camera" android:required="false" />\n\n' +
     manifest.slice(applicationTag);
   await writeFile(manifestPath, manifest, 'utf8');
 }
