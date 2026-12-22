@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { estimateTextSkewDegrees } from '../src/anpr/image-geometry.js';
+import { estimateTextSkewDegrees, estimatePlateSurfaceGeometry } from '../src/anpr/image-geometry.js';
 
 function makeSlantedLine(angleDegrees) {
   const width = 240;
@@ -50,4 +50,48 @@ test('returns zero for an image without dark character strokes', () => {
     rgba[offset + 3] = 255;
   }
   assert.equal(estimateTextSkewDegrees(rgba, width, height), 0);
+});
+
+function makeRotatedPlate(angleDegrees) {
+  const width = 320, height = 220;
+  const rgba = new Uint8ClampedArray(width * height * 4);
+  for (let o = 0; o < rgba.length; o += 4) {
+    rgba[o]=44; rgba[o+1]=44; rgba[o+2]=44; rgba[o+3]=255;
+  }
+  const angle = angleDegrees*Math.PI/180;
+  const ux=Math.cos(angle), uy=Math.sin(angle), vx=-uy, vy=ux;
+  for (let y=0;y<height;y+=1) for (let x=0;x<width;x+=1) {
+    const dx=x-width/2, dy=y-height/2;
+    const u=dx*ux+dy*uy, v=dx*vx+dy*vy;
+    if (Math.abs(u)<=125 && Math.abs(v)<=34) {
+      const o=(y*width+x)*4;
+      rgba[o]=246; rgba[o+1]=246; rgba[o+2]=242;
+    }
+  }
+  return {rgba,width,height};
+}
+test('finds and aligns a full tilted white plate around a partial text detection', () => {
+  const image=makeRotatedPlate(-28);
+  const geometry=estimatePlateSurfaceGeometry(image.rgba,image.width,image.height,{x1:105,y1:80,x2:170,y2:135});
+  assert.ok(geometry,'expected a plate surface to be found');
+  assert.ok(Math.abs(geometry.angleDegrees-(-28))<2);
+  assert.ok(geometry.width>200);
+  assert.ok(geometry.aspectRatio>3);
+  assert.ok(geometry.box.x2-geometry.box.x1>180);
+});
+test('finds a yellow plate surface separately from a dark background', () => {
+  const width=320,height=220,rgba=new Uint8ClampedArray(width*height*4);
+  for(let o=0;o<rgba.length;o+=4){rgba[o]=38;rgba[o+1]=38;rgba[o+2]=38;rgba[o+3]=255;}
+  for(let y=65;y<145;y+=1)for(let x=35;x<285;x+=1){
+    const o=(y*width+x)*4;rgba[o]=250;rgba[o+1]=174;rgba[o+2]=18;
+  }
+  const geometry=estimatePlateSurfaceGeometry(rgba,width,height,{x1:100,y1:80,x2:210,y2:130});
+  assert.ok(geometry,'expected yellow plate surface');
+  assert.equal(geometry.mode,'yellow');
+  assert.ok(geometry.aspectRatio>2.5);
+});
+test('does not invent a plate surface without plate-colored pixels', () => {
+  const width=120,height=80,rgba=new Uint8ClampedArray(width*height*4);
+  for(let o=0;o<rgba.length;o+=4){rgba[o]=38;rgba[o+1]=38;rgba[o+2]=38;rgba[o+3]=255;}
+  assert.equal(estimatePlateSurfaceGeometry(rgba,width,height,{x1:30,y1:20,x2:80,y2:55}),null);
 });

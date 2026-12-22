@@ -4,7 +4,7 @@ import { Capacitor, registerPlugin } from '@capacitor/core';
 const NativeImageDecoder = registerPlugin('NativeImageDecoder');
 import { parse as parseYaml } from 'yaml';
 import { aggregatePlateReadings } from './recognition-quality.js';
-import { estimateTextSkewDegrees } from './image-geometry.js';
+import { estimateTextSkewDegrees, estimatePlateSurfaceGeometry } from './image-geometry.js';
 
 const BASE_URL = import.meta.env.BASE_URL || './';
 const localAsset = (path) => new URL(BASE_URL + path, window.location.href).toString();
@@ -1058,31 +1058,22 @@ function mergePasses(first, second) {
   return merged.sort((a, b) => a.box.y1 - b.box.y1 || a.box.x1 - b.box.x1);
 }
 
-async function readPlateRobust(crop, config, onStatus) {
+async function readPlateRobust(crop, config, onStatus, validateAlignment = false) {
   const readings = [await readPlate(crop, config, onStatus)];
-  const skewDegrees = estimateTextSkewDegrees(
-    pixelsOf(crop).data,
-    crop.width,
-    crop.height
-  );
-  let recognitionCrop = crop;
+  const first = readings[0];
+  const normalized = String(first.text || '').replace(/[^A-Z0-9]/gi, '');
 
+  if (validateAlignment || normalized.length < 4 || Number(first.character_score) < 0.86) {
+    onStatus?.('Comparing aligned plate readings…');
+    readings.push(await readPlate(enhancedCanvas(crop), config, onStatus));
+    if (validateAlignment) readings.push(await readPlate(sharpenedCanvas(crop), config, onStatus));
+  }
+
+  const skewDegrees = estimateTextSkewDegrees(pixelsOf(crop).data, crop.width, crop.height);
   if (Math.abs(skewDegrees) >= 3.5) {
-    onStatus?.('Straightening a tilted plate before character recognition…');
-    recognitionCrop = deskewLabelCrop(crop, -skewDegrees);
-    readings.push(await readPlate(recognitionCrop, config, onStatus));
+    onStatus?.('Correcting residual plate rotation…');
+    readings.push(await readPlate(deskewLabelCrop(crop, -skewDegrees), config, onStatus));
   }
-
-  const hasCompleteStrongReading = readings.some((reading) => {
-    const normalized = String(reading.text || '').replace(/[^A-Z0-9]/gi, '');
-    return normalized.length >= 4 && Number(reading.character_score) >= 0.76;
-  });
-
-  if (!hasCompleteStrongReading) {
-    onStatus?.('Checking an enhanced reading for uncertain or missing characters…');
-    readings.push(await readPlate(enhancedCanvas(recognitionCrop), config, onStatus));
-  }
-
   return aggregatePlateReadings(readings);
 }
 
@@ -1102,19 +1093,49 @@ function expandPlateBox(box, imageWidth, imageHeight) {
 async function runRecognitionPass(image, config, onStatus, onPlateResult = () => {}) {
   const detections = await detectPlates(image, onStatus);
   const results = [];
+  const imagePixels = detections.some((item) => !String(item.candidate_source || '').startsWith('aligned-panel'))
+    ? pixelsOf(image).data
+    : null;
+
   for (let index = 0; index < detections.length; index += 1) {
     const detection = detections[index];
-    onStatus?.('Reading plate ' + (index + 1) + ' of ' + detections.length + '…');
-    const crop = cropCanvas(image, expandPlateBox(detection.box, image.width, image.height));
-    if (!crop) continue;
-    const text = await readPlateRobust(crop, config, onStatus);
+    onStatus?.('Aligning and reading plate ' + (index + 1) + ' of ' + detections.length + '…');
+    const expandedBox = expandPlateBox(detection.box, image.width, image.height);
+    const originalCrop = cropCanvas(image, expandedBox);
+    if (!originalCrop) continue;
+
+    let alignedCrop = null;
+    let surfaceGeometry = null;
+    if (imagePixels && !String(detection.candidate_source || '').startsWith('aligned-panel')) {
+      surfaceGeometry = estimatePlateSurfaceGeometry(imagePixels, image.width, image.height, detection.box);
+      if (surfaceGeometry) {
+        alignedCrop = cropAffine(
+          image,
+          surfaceGeometry.topLeft,
+          surfaceGeometry.topRight,
+          surfaceGeometry.bottomLeft,
+          Math.max(320, Math.min(1400, surfaceGeometry.width)),
+          Math.max(64, Math.min(420, surfaceGeometry.height))
+        );
+      }
+    }
+
+    const readings = [];
+    if (alignedCrop) {
+      onStatus?.('Straightening the full plate surface before recognition…');
+      readings.push(await readPlateRobust(alignedCrop, config, onStatus, true));
+    }
+    readings.push(await readPlateRobust(originalCrop, config, onStatus));
+
+    const text = aggregatePlateReadings(readings);
     const plate = {
       text: text.text,
       detection_score: detection.detection_score,
       character_score: text.character_score,
-      alternative_texts: [],
-      box: detection.box,
-      candidate_source: detection.candidate_source || 'model',
+      alternative_texts: text.alternative_texts || [],
+      box: surfaceGeometry?.box || expandedBox,
+      candidate_source: surfaceGeometry ? 'surface-aligned-recovery' : (detection.candidate_source || 'model'),
+      alignment_angle: surfaceGeometry?.angleDegrees ?? null,
       human_verification_required: true
     };
     results.push(plate);
