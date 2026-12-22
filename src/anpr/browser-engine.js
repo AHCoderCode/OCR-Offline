@@ -506,51 +506,62 @@ function suppressDuplicateDetections(candidates) {
   return accepted.sort((a, b) => a.box.y1 - b.box.y1 || a.box.x1 - b.box.x1);
 }
 
+function tileStarts(length, tileLength) {
+  const last = Math.max(0, length - tileLength);
+  return [...new Set([0, Math.round(last / 2), last])];
+}
+
 async function detectPlates(image, onStatus) {
   onStatus?.('Scanning the full image…');
-  const full = await detectPlatesSingle(image, onStatus, 0.42);
+  const full = await detectPlatesSingle(image, onStatus, 0.32);
   const megapixels = (image.width * image.height) / 1_000_000;
 
-  if (megapixels < 0.85) {
+  if (megapixels < 0.85 || image.width < 640 || image.height < 420) {
     return suppressDuplicateDetections(full);
   }
 
-  onStatus?.('Checking overlapping high-detail image regions…');
-  const tileWidth = Math.max(1, Math.ceil(image.width * 0.62));
-  const tileHeight = Math.max(1, Math.ceil(image.height * 0.62));
-  const lefts = [...new Set([0, Math.max(0, image.width - tileWidth)])];
-  const tops = [...new Set([0, Math.max(0, image.height - tileHeight)])];
+  onStatus?.('Scanning nine overlapping high-detail regions…');
+  const tileWidth = Math.max(1, Math.ceil(image.width * 0.56));
+  const tileHeight = Math.max(1, Math.ceil(image.height * 0.56));
+  const lefts = tileStarts(image.width, tileWidth);
+  const tops = tileStarts(image.height, tileHeight);
   const combined = [...full];
+  const totalRegions = lefts.length * tops.length;
+  let regionNumber = 0;
 
-  if (lefts.length * tops.length > 1) {
-    for (const top of tops) {
-      for (const left of lefts) {
-        const box = {
-          x1: left,
-          y1: top,
-          x2: Math.min(image.width, left + tileWidth),
-          y2: Math.min(image.height, top + tileHeight)
-        };
-        if (box.x2 - box.x1 === image.width && box.y2 - box.y1 === image.height) continue;
-        const tile = cropCanvas(image, box);
-        if (!tile) continue;
-        const regional = await detectPlatesSingle(tile, onStatus, 0.30);
-        for (const item of regional) {
-          combined.push({
-            ...item,
-            box: {
-              x1: item.box.x1 + left,
-              y1: item.box.y1 + top,
-              x2: item.box.x2 + left,
-              y2: item.box.y2 + top
-            }
-          });
-        }
+  for (const top of tops) {
+    for (const left of lefts) {
+      regionNumber += 1;
+      const box = {
+        x1: left,
+        y1: top,
+        x2: Math.min(image.width, left + tileWidth),
+        y2: Math.min(image.height, top + tileHeight)
+      };
+      if (box.x2 - box.x1 === image.width && box.y2 - box.y1 === image.height) continue;
+
+      onStatus?.('Checking high-detail region ' + regionNumber + ' of ' + totalRegions + '…');
+      const tile = cropCanvas(image, box);
+      if (!tile) continue;
+
+      const regional = await detectPlatesSingle(tile, onStatus, 0.20);
+      for (const item of regional) {
+        combined.push({
+          ...item,
+          box: {
+            x1: item.box.x1 + left,
+            y1: item.box.y1 + top,
+            x2: item.box.x2 + left,
+            y2: item.box.y2 + top
+          }
+        });
       }
     }
   }
 
-  return suppressDuplicateDetections(combined);
+  const merged = suppressDuplicateDetections(combined);
+  onStatus?.('Found ' + merged.length + ' possible plate regions. Reading each plate…');
+  return merged;
 }
 
 function cropCanvas(source, box) {

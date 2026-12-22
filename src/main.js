@@ -293,24 +293,40 @@ function createPlateCard(plate, index) {
   identity.append(ordinal, text);
 
   const accuracy = modelScorePercent(plate);
-  const ring = document.createElement('div');
-  ring.className = 'accuracy-ring';
-  ring.style.setProperty('--progress', (accuracy ?? 0) + '%');
+  const scorePanel = document.createElement('div');
+  scorePanel.className = 'score-panel';
 
-  const inner = document.createElement('div');
-  inner.className = 'accuracy-inner';
-
-  const value = document.createElement('strong');
-  value.className = 'accuracy-value';
-  value.textContent = accuracy === null ? '—' : accuracy + '%';
+  const scoreHeader = document.createElement('div');
+  scoreHeader.className = 'score-header';
 
   const label = document.createElement('span');
-  label.className = 'accuracy-label';
+  label.className = 'score-label';
   label.textContent = 'MODEL SCORE';
 
-  inner.append(value, label);
-  ring.append(inner);
-  card.append(identity, ring);
+  const value = document.createElement('strong');
+  value.className = 'score-value';
+  value.textContent = accuracy === null ? '—' : accuracy + '%';
+
+  scoreHeader.append(label, value);
+
+  const track = document.createElement('div');
+  track.className = 'score-track';
+  track.setAttribute('role', 'progressbar');
+  track.setAttribute('aria-label', 'Model score');
+  track.setAttribute('aria-valuemin', '0');
+  track.setAttribute('aria-valuemax', '100');
+  track.setAttribute('aria-valuenow', String(accuracy ?? 0));
+
+  const fill = document.createElement('span');
+  fill.className = 'score-fill';
+  fill.style.width = '0%';
+  track.append(fill);
+  scorePanel.append(scoreHeader, track);
+  card.append(identity, scorePanel);
+
+  requestAnimationFrame(() => {
+    fill.style.width = (accuracy ?? 0) + '%';
+  });
 
   const alternatives = Array.isArray(plate.alternative_texts)
     ? [...new Set(plate.alternative_texts.filter((value) => value && value !== plate.text))]
@@ -389,12 +405,8 @@ async function recognizePlate() {
 
 function resultText() {
   return lastResults
-    .filter((plate) => plate.text)
-    .map((plate) => {
-      const accuracy = modelScorePercent(plate);
-      const index = lastResults.indexOf(plate) + 1;
-      return 'Plate ' + index + ': ' + plate.text + (accuracy === null ? '' : ' — model score ' + accuracy + '%');
-    })
+    .map((plate) => String(plate.text || '').trim())
+    .filter(Boolean)
     .join('\n');
 }
 
