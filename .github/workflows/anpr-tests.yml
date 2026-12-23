@@ -31,3 +31,20 @@ jobs:
       - name: Run ANPR helper tests
         working-directory: anpr-service
         run: pytest -q tests
+
+  browser-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Install JavaScript dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Run browser ANPR regression tests
+        run: npm test
