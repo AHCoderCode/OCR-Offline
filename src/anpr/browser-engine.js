@@ -1047,10 +1047,12 @@ async function readPlateRobust(crop, config, onStatus, validateAlignment = false
   const normalized = String(first.text || '').replace(/[^A-Z0-9]/gi, '');
   const initialScore = Number(first.character_score) || 0;
 
-  if (validateAlignment || normalized.length < 5 || initialScore < 0.86) {
-    onStatus?.('Comparing plate contrast and character-edge readings…');
+  if (normalized.length < 6 || initialScore < 0.78) {
+    onStatus?.('Checking a second plate image view…');
     readings.push(await readPlate(enhancedCanvas(crop), config, onStatus));
-    if (validateAlignment) readings.push(await readPlate(sharpenedCanvas(crop), config, onStatus));
+    if (validateAlignment && initialScore < 0.68) {
+      readings.push(await readPlate(sharpenedCanvas(crop), config, onStatus));
+    }
   }
 
   const provisional = aggregatePlateReadings(readings);

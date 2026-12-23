@@ -23,7 +23,7 @@ test('keeps a plausible trailing character candidate when padding has the highes
     rowFor('_', .51, 'G', .43)
   ];
   const candidates = decodePlateCandidates(rows, alphabet, '_', 16);
-  assert.ok(candidates.some((candidate) => candidate.text === 'N44HPG'));
+  assert.equal(candidates[0].text, 'N44HPG');
   assert.ok(candidates.some((candidate) => candidate.text === 'N44HP'));
 });
 

@@ -42,6 +42,16 @@ test('does not shrink a clear top candidate score because many alternatives were
   assert.equal(result.recognition_consensus, 0.1);
 });
 
+test('prefers a complete UK prefix registration over its truncated five-character prefix', () => {
+  const result = aggregatePlateReadings([
+    { text: 'N44HP', character_score: 0.91 },
+    { text: 'N44HPG', character_score: 0.76 }
+  ]);
+
+  assert.equal(result.text, 'N44HPG');
+  assert.equal(result.character_score, 0.76);
+});
+
 test('returns no confidence when every view is unreadable', () => {
   const result = aggregatePlateReadings([
     { text: '', character_score: null },

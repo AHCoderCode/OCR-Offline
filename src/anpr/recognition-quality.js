@@ -3,10 +3,14 @@ export function normalizePlateReading(value) {
 }
 
 function completenessFactor(key) {
+  if (/^[A-Z][0-9]{2}[A-Z]{3}$/.test(key)) return 1.16;
+  if (/^[A-Z][0-9]{2}[A-Z]{2}$/.test(key)) return 0.72;
   if (key.length <= 3) return 0.58;
   if (key.length === 4) return 0.78;
   if (key.length === 5) return 0.90;
-  return 1;
+  if (key.length <= 7) return 1;
+  if (key.length === 8) return 0.94;
+  return 0.82;
 }
 
 export function aggregatePlateReadings(readings) {
@@ -41,8 +45,8 @@ export function aggregatePlateReadings(readings) {
       rankingScore: averageScore * completeness
     };
   }).sort((a, b) =>
-    b.count - a.count ||
     b.rankingScore - a.rankingScore ||
+    b.count - a.count ||
     b.key.length - a.key.length
   );
 
