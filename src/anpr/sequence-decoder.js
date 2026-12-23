@@ -25,11 +25,16 @@ export function decodePlateCandidates(probabilityRows, alphabet, padChar = '', l
       probability: Math.max(1e-8, Math.min(1, Number(probability) || 0))
     })).sort((a, b) => b.probability - a.probability);
 
-    const selected = choices.slice(0, 7);
-    if (pad) {
-      const padChoice = choices.find((choice) => choice.character === pad);
-      if (padChoice && !selected.some((choice) => choice.character === pad)) selected.push(padChoice);
-    }
+    const padChoice = pad ? choices.find((choice) => choice.character === pad) : null;
+    const bestCharacter = choices.find((choice) => choice.character !== pad);
+    const confidentEnd = Boolean(
+      padChoice &&
+      bestCharacter &&
+      padChoice.probability >= 0.65 &&
+      padChoice.probability >= bestCharacter.probability * 2.5
+    );
+    const selected = confidentEnd ? [padChoice] : choices.slice(0, 7);
+    if (padChoice && !selected.some((choice) => choice.character === pad)) selected.push(padChoice);
 
     const expanded = [];
     for (const beam of beams) {
