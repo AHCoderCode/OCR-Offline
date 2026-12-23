@@ -27,3 +27,15 @@ export function overlapsSamePlateRegion(a, b) {
   return intersectionOverUnion(a, b) >= 0.50 ||
     intersectionOverSmallerArea(a, b) >= 0.86;
 }
+
+export function isAlignedPanelDetection(detection) {
+  return String(detection?.candidate_source || '').startsWith('aligned-panel');
+}
+
+export function shouldScanRegionalRecovery(detectionCount, imageWidth, imageHeight) {
+  const needsRecovery = detectionCount === 0 || (detectionCount >= 2 && detectionCount < 6);
+  return needsRecovery &&
+    imageWidth * imageHeight >= 850_000 &&
+    imageWidth >= 640 &&
+    imageHeight >= 420;
+}

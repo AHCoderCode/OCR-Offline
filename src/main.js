@@ -369,9 +369,8 @@ async function openLiveCamera() {
     const flash = $('flashBtn');
     flash.disabled = !capabilities.torch;
     flash.textContent = capabilities.torch ? 'Turn light on' : 'Light unavailable';
-    $('cameraHint').textContent = capabilities.torch
-      ? 'Centre the complete plate in the view. Use the light control when needed.'
-      : 'Centre the complete plate in the view. Flashlight control is not available on this camera.';
+    $('cameraHint').textContent =
+      'The green border follows the full camera frame. A detected plate closes the camera and starts scanning automatically.';
 
     $('cameraStage').classList.remove('hidden');
     const live = $('liveBtn');
@@ -448,7 +447,6 @@ async function scanAutoRecognitionFrame() {
       if (!autoRecognitionEnabled || !cameraStream) return;
 
       if (candidate) {
-        setCameraGuideFromDetection(candidate.box, frame);
         if (autoPreviousBox && cameraBoxOverlap(autoPreviousBox, candidate.box) >= 0.30) {
           autoPreviousStreak += 1;
         } else {
@@ -457,7 +455,7 @@ async function scanAutoRecognitionFrame() {
         autoPreviousBox = candidate.box;
 
         if (candidate.detection_score >= 0.78 || autoPreviousStreak >= 2) {
-          showStatus('Number plate detected. Cropping and reading…', 'success');
+          showStatus('Plate detected. Closing the camera and scanning automatically…', 'success');
           await captureLivePhoto(true, candidate.box, frame);
           return;
         }
@@ -525,29 +523,9 @@ function updateCameraFrameLayout() {
   const video = $('cameraVideo');
   const frame = $('cameraFrame');
   if (!video?.videoWidth || !video?.videoHeight || !frame) return;
-  const portrait = video.videoHeight > video.videoWidth;
-  frame.style.width = portrait ? 'min(100%, 236px)' : '100%';
+  frame.style.width = '100%';
   frame.style.aspectRatio = video.videoWidth + ' / ' + video.videoHeight;
-  cameraGuideBox = portrait
-    ? { left: 0.14, top: 0.22, right: 0.86, bottom: 0.78 }
-    : { left: 0.07, top: 0.35, right: 0.93, bottom: 0.65 };
-  updateCameraGuide();
-}
-
-function setCameraGuideFromDetection(box, frame) {
-  if (!box || !frame?.width || !frame?.height) return;
-  const width = box.x2 - box.x1;
-  const height = box.y2 - box.y1;
-  const padX = width * 0.08;
-  const padY = height * 0.16;
-  cameraGuideBox = {
-    left: Math.max(0.01, Math.min(0.85, (box.x1 - padX) / frame.width)),
-    top: Math.max(0.01, Math.min(0.93, (box.y1 - padY) / frame.height)),
-    right: Math.max(0.15, Math.min(0.99, (box.x2 + padX) / frame.width)),
-    bottom: Math.max(0.07, Math.min(0.99, (box.y2 + padY) / frame.height))
-  };
-  if (cameraGuideBox.right - cameraGuideBox.left < 0.14) cameraGuideBox.right = Math.min(0.99, cameraGuideBox.left + 0.14);
-  if (cameraGuideBox.bottom - cameraGuideBox.top < 0.06) cameraGuideBox.bottom = Math.min(0.99, cameraGuideBox.top + 0.06);
+  cameraGuideBox = { left: 0, top: 0, right: 1, bottom: 1 };
   updateCameraGuide();
 }
 
@@ -637,6 +615,7 @@ async function captureLivePhoto(autoCapture = false, detectedBox = null, detecti
   }
 
   context.drawImage(video, sourceX, sourceY, sourceWidth, sourceHeight, 0, 0, sourceWidth, sourceHeight);
+  if (autoCapture) await stopLiveCamera();
   const blob = await new Promise((resolve) => captureCanvas.toBlob(resolve, 'image/png'));
   if (!blob || blob.size === 0) {
     showStatus('The cropped camera image could not be saved. Please capture it again.', 'error');
@@ -644,7 +623,7 @@ async function captureLivePhoto(autoCapture = false, detectedBox = null, detecti
   }
 
   const file = new File([blob], 'live-capture-' + Date.now() + '.png', { type: 'image/png' });
-  await stopLiveCamera();
+  if (!autoCapture) await stopLiveCamera();
   handleFile(file);
   showToast(autoCapture
     ? 'Plate detected. Reading the original-resolution crop…'

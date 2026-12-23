@@ -2,6 +2,12 @@ export function normalizePlateReading(value) {
   return String(value || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
 }
 
+export function needsPlateRecovery(reading, minimumScore = 0.72) {
+  const text = normalizePlateReading(reading?.text);
+  const score = Number(reading?.character_score);
+  return text.length < 6 || !Number.isFinite(score) || score < minimumScore;
+}
+
 function completenessFactor(key) {
   if (/^[A-Z][0-9]{2}[A-Z]{3}$/.test(key)) return 1.16;
   if (/^[A-Z][0-9]{2}[A-Z]{2}$/.test(key)) return 0.72;
