@@ -748,15 +748,17 @@ function createPlateCard(plate, index) {
   return card;
 }
 
-function appendProgressResult(plate, total) {
-  const index = lastResults.length;
-  lastResults.push(plate);
+function appendProgressResult(plate, completed, total) {
+  lastResults = deduplicatePlateResults([...lastResults, plate]);
   $('emptyState').classList.add('hidden');
   $('resultNotice').classList.add('hidden');
-  plateResults.appendChild(createPlateCard(plate, index));
-  setResultSummary(lastResults.length + ' of ' + total + ' plates read');
+  plateResults.replaceChildren();
+  lastResults.forEach((item, index) => {
+    plateResults.appendChild(createPlateCard(item, index));
+  });
+  setResultSummary(completed + ' of ' + total + ' plates processed');
   $('copyBtn').disabled = !lastResults.some((item) => item.text);
-  showStatus('Reading plates… ' + lastResults.length + ' of ' + total);
+  showStatus('Reading plates… ' + completed + ' of ' + total);
 }
 
 function renderResults(data, options = {}) {
@@ -812,7 +814,7 @@ async function recognizePlate(preDetectedPlateCrop = null, imageOverride = null)
     };
     const onPlateResult = (plate, completed, total) => {
       if (runToken !== activeRunToken) return;
-      appendProgressResult(plate, total);
+      appendProgressResult(plate, completed, total);
     };
 
     let result;
