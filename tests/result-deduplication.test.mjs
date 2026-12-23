@@ -23,6 +23,16 @@ test('removes nearby duplicate readings with the same normalized registration', 
   assert.equal(results.length, 1);
 });
 
+test('keeps the better complete registration when duplicate boxes overlap', () => {
+  const results = deduplicatePlateResults([
+    { ...plate('N44HP', { x1: 10, y1: 10, x2: 210, y2: 70 }, 0.99), character_score: 0.89 },
+    { ...plate('N44HPG', { x1: 14, y1: 12, x2: 212, y2: 72 }, 0.60), character_score: 0.76 }
+  ]);
+
+  assert.equal(results.length, 1);
+  assert.equal(results[0].text, 'N44HPG');
+});
+
 test('keeps separate plates even when their text is identical', () => {
   const results = deduplicatePlateResults([
     plate('BGG660', { x1: 10, y1: 10, x2: 210, y2: 70 }),
