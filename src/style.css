@@ -599,7 +599,7 @@ body { background: #050505; }
   position: absolute;
   inset: auto;
   border: 1px solid rgba(41, 217, 120, .28);
-  background: rgba(41, 217, 120, .035);
+  background: transparent;
   filter: drop-shadow(0 0 3px rgba(41, 217, 120, .65));
   touch-action: none;
 }
