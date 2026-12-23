@@ -369,9 +369,8 @@ async function openLiveCamera() {
     const flash = $('flashBtn');
     flash.disabled = !capabilities.torch;
     flash.textContent = capabilities.torch ? 'Turn light on' : 'Light unavailable';
-    $('cameraHint').textContent = capabilities.torch
-      ? 'The green border follows the full camera frame. A detected plate closes the camera and starts scanning automatically.'
-      : 'The green border follows the full camera frame. A detected plate closes the camera and starts scanning automatically.';
+    $('cameraHint').textContent =
+      'The green border follows the full camera frame. A detected plate closes the camera and starts scanning automatically.';
 
     $('cameraStage').classList.remove('hidden');
     const live = $('liveBtn');
@@ -616,6 +615,7 @@ async function captureLivePhoto(autoCapture = false, detectedBox = null, detecti
   }
 
   context.drawImage(video, sourceX, sourceY, sourceWidth, sourceHeight, 0, 0, sourceWidth, sourceHeight);
+  if (autoCapture) await stopLiveCamera();
   const blob = await new Promise((resolve) => captureCanvas.toBlob(resolve, 'image/png'));
   if (!blob || blob.size === 0) {
     showStatus('The cropped camera image could not be saved. Please capture it again.', 'error');
@@ -623,7 +623,7 @@ async function captureLivePhoto(autoCapture = false, detectedBox = null, detecti
   }
 
   const file = new File([blob], 'live-capture-' + Date.now() + '.png', { type: 'image/png' });
-  await stopLiveCamera();
+  if (!autoCapture) await stopLiveCamera();
   handleFile(file);
   showToast(autoCapture
     ? 'Plate detected. Reading the original-resolution crop…'
