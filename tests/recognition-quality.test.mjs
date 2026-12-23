@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { aggregatePlateReadings, normalizePlateReading } from '../src/anpr/recognition-quality.js';
+import {
+  aggregatePlateReadings,
+  needsPlateRecovery,
+  normalizePlateReading
+} from '../src/anpr/recognition-quality.js';
 
 test('normalizes plate text for comparison without changing displayed text', () => {
   assert.equal(normalizePlateReading('n44h pg'), 'N44HPG');
@@ -70,4 +74,17 @@ test('uses completeness to rank a full candidate without altering its model scor
 
   assert.equal(result.text, 'BKE833');
   assert.equal(result.character_score, 0.74);
+});
+
+
+test('requests recovery for incomplete plate text', () => {
+  assert.equal(needsPlateRecovery({ text: 'N44HP', character_score: 0.92 }), true);
+});
+
+test('skips recovery for a complete plate with a strong model score', () => {
+  assert.equal(needsPlateRecovery({ text: 'N44HPG', character_score: 0.84 }), false);
+});
+
+test('requests recovery when a complete-looking plate has a weak model score', () => {
+  assert.equal(needsPlateRecovery({ text: 'N44HPG', character_score: 0.60 }), true);
 });
