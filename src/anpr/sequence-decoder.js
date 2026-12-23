@@ -1,4 +1,6 @@
-function lengthPrior(length) {
+function lengthPrior(length, text = "") {
+  if (/^[A-Z][0-9]{2}[A-Z]{3}$/.test(text)) return 1.16;
+  if (/^[A-Z][0-9]{2}[A-Z]{2}$/.test(text)) return 0.72;
   if (length <= 3) return 0.58;
   if (length === 4) return 0.78;
   if (length === 5) return 0.90;
@@ -23,7 +25,7 @@ export function decodePlateCandidates(probabilityRows, alphabet, padChar = '', l
       probability: Math.max(1e-8, Math.min(1, Number(probability) || 0))
     })).sort((a, b) => b.probability - a.probability);
 
-    const selected = choices.slice(0, 5);
+    const selected = choices.slice(0, 7);
     if (pad) {
       const padChoice = choices.find((choice) => choice.character === pad);
       if (padChoice && !selected.some((choice) => choice.character === pad)) selected.push(padChoice);
@@ -61,7 +63,7 @@ export function decodePlateCandidates(probabilityRows, alphabet, padChar = '', l
       const score = candidate.charCount
         ? Math.exp(candidate.logScore / (candidate.charCount + (candidate.ended ? 1 : 0)))
         : 0;
-      const rank = score * lengthPrior(length);
+      const rank = score * lengthPrior(length, candidate.ended ? candidate.text : "");
       if (!byLength.has(length)) byLength.set(length, []);
       byLength.get(length).push({ candidate, rank });
     }
@@ -73,8 +75,8 @@ export function decodePlateCandidates(probabilityRows, alphabet, padChar = '', l
     }
     if (beams.length > 144) {
       beams.sort((a, b) => {
-        const scoreA = a.charCount ? Math.exp(a.logScore / (a.charCount + (a.ended ? 1 : 0))) * lengthPrior(a.text.length) : 0;
-        const scoreB = b.charCount ? Math.exp(b.logScore / (b.charCount + (b.ended ? 1 : 0))) * lengthPrior(b.text.length) : 0;
+        const scoreA = a.charCount ? Math.exp(a.logScore / (a.charCount + (a.ended ? 1 : 0))) * lengthPrior(a.text.length, a.ended ? a.text : "") : 0;
+        const scoreB = b.charCount ? Math.exp(b.logScore / (b.charCount + (b.ended ? 1 : 0))) * lengthPrior(b.text.length, b.ended ? b.text : "") : 0;
         return scoreB - scoreA;
       });
       beams = beams.slice(0, 144);
@@ -91,7 +93,7 @@ export function decodePlateCandidates(probabilityRows, alphabet, padChar = '', l
     const sequenceScore = beam.charCount
       ? Math.exp(beam.logScore / (beam.charCount + (beam.ended ? 1 : 0)))
       : 0;
-    const rank = sequenceScore * lengthPrior(text.length);
+    const rank = sequenceScore * lengthPrior(text.length, text);
     const previous = unique.get(text);
     if (!previous || rank > previous.rank) {
       unique.set(text, { text, character_score: characterScore, ranking_score: rank });
