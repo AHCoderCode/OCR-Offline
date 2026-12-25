@@ -659,6 +659,64 @@ function animateScore(valueElement, target) {
   requestAnimationFrame(tick);
 }
 
+
+const SINDH_EXCISE_VERIFICATION_URL = 'https://www.excise.gos.pk/online-services/vehicle-verification';
+
+function createRegistryCheck(plate) {
+  const section = document.createElement('section');
+  section.className = 'registry-check';
+  section.setAttribute('aria-label', 'Official vehicle registry verification');
+
+  const heading = document.createElement('div');
+  heading.className = 'registry-heading';
+
+  const title = document.createElement('span');
+  title.className = 'registry-title';
+  title.textContent = 'SINDH EXCISE REGISTRY';
+
+  const status = document.createElement('span');
+  status.className = 'registry-status';
+  status.textContent = 'NOT CHECKED';
+
+  heading.append(title, status);
+
+  const note = document.createElement('p');
+  note.className = 'registry-note';
+  note.textContent = 'The official portal requires a manual security check. OCR alone cannot confirm registration or flag a vehicle as hazardous.';
+
+  const actions = document.createElement('div');
+  actions.className = 'registry-actions';
+
+  const registration = String(plate.text || '').trim();
+  const copyButton = document.createElement('button');
+  copyButton.className = 'registry-copy';
+  copyButton.type = 'button';
+  copyButton.textContent = 'Copy plate number';
+  copyButton.disabled = !registration;
+
+  copyButton.addEventListener('click', async () => {
+    if (!registration) return;
+    try {
+      await navigator.clipboard.writeText(registration);
+      showToast('Plate number copied');
+    } catch {
+      showToast('Copy is unavailable on this device');
+    }
+  });
+
+  const verifyLink = document.createElement('a');
+  verifyLink.className = 'registry-link';
+  verifyLink.href = SINDH_EXCISE_VERIFICATION_URL;
+  verifyLink.target = '_blank';
+  verifyLink.rel = 'noopener noreferrer';
+  verifyLink.textContent = 'Open official vehicle check ↗';
+  verifyLink.setAttribute('aria-label', 'Open official Sindh Excise vehicle verification');
+
+  actions.append(copyButton, verifyLink);
+  section.append(heading, note, actions);
+  return section;
+}
+
 function createPlateCard(plate, index) {
   const card = document.createElement('article');
   card.className = 'plate-card';
@@ -705,7 +763,7 @@ function createPlateCard(plate, index) {
   fill.style.width = '0%';
   track.append(fill);
   scorePanel.append(scoreHeader, track);
-  card.append(identity, scorePanel);
+  card.append(identity, scorePanel, createRegistryCheck(plate));
 
   const scoreNote = document.createElement('p');
   scoreNote.className = 'score-note';
