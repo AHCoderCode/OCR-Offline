@@ -1,6 +1,7 @@
 import './style.css';
 import { canReadDirectPlateCrop, getDetectionCropBounds, getGuideCropBounds } from './anpr/camera-crop.js';
 import { deduplicatePlateResults } from './anpr/result-deduplication.js';
+import { lookupVehicle } from './vehicle-registry.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -660,29 +661,49 @@ function animateScore(valueElement, target) {
 }
 
 
-const SINDH_EXCISE_VERIFICATION_URL = 'https://www.excise.gos.pk/online-services/vehicle-verification';
-
 function createRegistryCheck(plate) {
   const section = document.createElement('section');
   section.className = 'registry-check';
-  section.setAttribute('aria-label', 'Official vehicle registry verification');
+  section.setAttribute('aria-label', 'Vehicle database lookup');
 
   const heading = document.createElement('div');
   heading.className = 'registry-heading';
 
   const title = document.createElement('span');
   title.className = 'registry-title';
-  title.textContent = 'SINDH EXCISE REGISTRY';
+  title.textContent = 'VEHICLE DATABASE';
 
   const status = document.createElement('span');
   status.className = 'registry-status';
-  status.textContent = 'NOT CHECKED';
-
+  status.textContent = 'CHECKING…';
+  status.dataset.state = 'checking';
   heading.append(title, status);
+
+  const fields = document.createElement('div');
+  fields.className = 'registry-fields';
+
+  const addField = (labelText, initialValue) => {
+    const field = document.createElement('div');
+    field.className = 'registry-field';
+    const label = document.createElement('span');
+    label.className = 'registry-field-label';
+    label.textContent = labelText;
+    const value = document.createElement('strong');
+    value.className = 'registry-field-value';
+    value.textContent = initialValue;
+    field.append(label, value);
+    fields.append(field);
+    return value;
+  };
+
+  const databaseValue = addField('DATABASE', 'Checking…');
+  const registrationValue = addField('REGISTRATION', 'Unverified');
+  const makeValue = addField('MAKE', '—');
+  const modelValue = addField('MODEL', '—');
 
   const note = document.createElement('p');
   note.className = 'registry-note';
-  note.textContent = 'The official portal requires a manual security check. OCR alone cannot confirm registration or flag a vehicle as hazardous.';
+  note.textContent = 'Checking the vehicle database. Successful results are saved in this app for repeat checks.';
 
   const actions = document.createElement('div');
   actions.className = 'registry-actions';
@@ -693,7 +714,6 @@ function createRegistryCheck(plate) {
   copyButton.type = 'button';
   copyButton.textContent = 'Copy plate number';
   copyButton.disabled = !registration;
-
   copyButton.addEventListener('click', async () => {
     if (!registration) return;
     try {
@@ -703,17 +723,50 @@ function createRegistryCheck(plate) {
       showToast('Copy is unavailable on this device');
     }
   });
+  actions.append(copyButton);
+  section.append(heading, fields, note, actions);
 
-  const verifyLink = document.createElement('a');
-  verifyLink.className = 'registry-link';
-  verifyLink.href = SINDH_EXCISE_VERIFICATION_URL;
-  verifyLink.target = '_blank';
-  verifyLink.rel = 'noopener noreferrer';
-  verifyLink.textContent = 'Open official vehicle check ↗';
-  verifyLink.setAttribute('aria-label', 'Open official Sindh Excise vehicle verification');
+  lookupVehicle(registration).then((result) => {
+    const databaseLabel = result.databaseStatus === 'EXISTS'
+      ? 'EXISTS'
+      : result.databaseStatus === 'NOT_FOUND'
+        ? 'CAR NOT IN DATABASE'
+        : 'DATABASE UNAVAILABLE';
 
-  actions.append(copyButton, verifyLink);
-  section.append(heading, note, actions);
+    databaseValue.textContent = databaseLabel;
+    registrationValue.textContent = result.databaseStatus === 'EXISTS'
+      ? result.registrationStatus
+      : 'UNVERIFIED';
+    makeValue.textContent = result.databaseStatus === 'EXISTS' ? (result.make || '—') : '—';
+    modelValue.textContent = result.databaseStatus === 'EXISTS' ? (result.model || '—') : '—';
+
+    status.textContent = result.cacheHit ? 'SAVED RESULT' : databaseLabel;
+    status.dataset.state = result.databaseStatus === 'EXISTS'
+      ? 'found'
+      : result.databaseStatus === 'NOT_FOUND'
+        ? 'not-found'
+        : 'unavailable';
+
+    if (result.cacheHit && result.checkedAt) {
+      const checkedDate = new Date(result.checkedAt);
+      note.textContent = 'Saved result · first checked ' + checkedDate.toLocaleString() +
+        '. Reused from this app without another database request.';
+    } else if (result.databaseStatus === 'UNAVAILABLE') {
+      note.textContent = result.message || 'The vehicle database could not be reached. No registration result was assumed.';
+    } else {
+      const checkedDate = result.checkedAt ? new Date(result.checkedAt).toLocaleString() : 'just now';
+      note.textContent = 'Verified database response saved in this app on ' + checkedDate +
+        '. The saved result will be reused for this plate.';
+    }
+  }).catch((error) => {
+    console.warn('Vehicle database lookup failed:', error);
+    databaseValue.textContent = 'DATABASE UNAVAILABLE';
+    registrationValue.textContent = 'UNVERIFIED';
+    status.textContent = 'DATABASE UNAVAILABLE';
+    status.dataset.state = 'unavailable';
+    note.textContent = 'The vehicle database could not be reached. No registration result was assumed.';
+  });
+
   return section;
 }
 
