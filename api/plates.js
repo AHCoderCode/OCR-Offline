@@ -122,9 +122,9 @@ function getPool() {
       user: process.env.TIDB_USER,
       password: process.env.TIDB_PASSWORD,
       database: process.env.TIDB_DATABASE || "ocr_master",
-      ssl: { minVersion: "TLSv1.2" },
+      ssl: { minVersion: "TLSv1.2", rejectUnauthorized: true },
       waitForConnections: true,
-      connectionLimit: 3,
+      connectionLimit: 1,
       queueLimit: 0,
       supportBigNumbers: true,
       bigNumberStrings: true
