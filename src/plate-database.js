@@ -7,7 +7,7 @@ import { SecureStoragePlugin } from "capacitor-secure-storage-plugin";
 
 const DATABASE_NAME = "ocr_offline_plates";
 const TOKEN_KEY = "ocr_offline_plate_sync_token";
-const API_URL = String(import.meta.env.VITE_PLATE_SYNC_API_URL || "").trim();
+const API_URL = String(import.meta.env.VITE_PLATE_SYNC_API_URL || "https://ocr-offline.vercel.app/api/plates").trim();
 
 const sqlite = new SQLiteConnection(CapacitorSQLite);
 
