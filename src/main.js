@@ -1,8 +1,6 @@
 import './style.css';
 import { canReadDirectPlateCrop, getDetectionCropBounds, getGuideCropBounds } from './anpr/camera-crop.js';
 import { deduplicatePlateResults } from './anpr/result-deduplication.js';
-import { lookupVehicle } from './vehicle-registry.js';
-import { buildOfficialExciseLookupUrl } from './official-excise.js';
 import { initializePlateDatabase, saveRecognizedPlate, syncAllPlates } from './plate-database.js';
 
 const $ = (id) => document.getElementById(id);
@@ -676,130 +674,6 @@ function animateScore(valueElement, target) {
 }
 
 
-function createRegistryCheck(plate) {
-  const section = document.createElement('section');
-  section.className = 'registry-check';
-  section.setAttribute('aria-label', 'Vehicle database lookup');
-
-  const heading = document.createElement('div');
-  heading.className = 'registry-heading';
-
-  const title = document.createElement('span');
-  title.className = 'registry-title';
-  title.textContent = 'VEHICLE RECORD LOOKUP';
-
-  const status = document.createElement('span');
-  status.className = 'registry-status';
-  status.textContent = 'CHECKING…';
-  status.dataset.state = 'checking';
-  heading.append(title, status);
-
-  const fields = document.createElement('div');
-  fields.className = 'registry-fields';
-
-  const addField = (labelText, initialValue) => {
-    const field = document.createElement('div');
-    field.className = 'registry-field';
-    const label = document.createElement('span');
-    label.className = 'registry-field-label';
-    label.textContent = labelText;
-    const value = document.createElement('strong');
-    value.className = 'registry-field-value';
-    value.textContent = initialValue;
-    field.append(label, value);
-    fields.append(field);
-    return value;
-  };
-
-  const databaseValue = addField('DATABASE', 'Checking…');
-  const registrationValue = addField('REGISTRATION', 'Unverified');
-  const makeValue = addField('MAKE', '—');
-  const modelValue = addField('MODEL', '—');
-
-  const note = document.createElement('p');
-  note.className = 'registry-note';
-  note.textContent = 'Automatic official database access is not available in this build. Open the official Excise portal and complete its security check to view the authoritative record.';
-
-  const actions = document.createElement('div');
-  actions.className = 'registry-actions';
-
-  const registration = String(plate.text || '').trim();
-  const copyButton = document.createElement('button');
-  copyButton.className = 'registry-copy';
-  copyButton.type = 'button';
-  copyButton.textContent = 'Copy plate number';
-  copyButton.disabled = !registration;
-  copyButton.addEventListener('click', async () => {
-    if (!registration) return;
-    try {
-      await navigator.clipboard.writeText(registration);
-      showToast('Plate number copied');
-    } catch {
-      showToast('Copy is unavailable on this device');
-    }
-  });
-  const officialLookup = document.createElement('a');
-  officialLookup.className = 'registry-official-link';
-  officialLookup.textContent = 'Open official Excise lookup';
-  officialLookup.target = '_blank';
-  officialLookup.rel = 'noopener noreferrer';
-  officialLookup.href = buildOfficialExciseLookupUrl(registration) || '';
-  if (!officialLookup.href) {
-    officialLookup.removeAttribute('href');
-    officialLookup.setAttribute('aria-disabled', 'true');
-  } else {
-    officialLookup.setAttribute('aria-label', 'Verify ' + registration + ' on the official Sindh Excise portal');
-  }
-
-  actions.append(copyButton, officialLookup);
-  section.append(heading, fields, note, actions);
-
-  lookupVehicle(registration).then((result) => {
-    const databaseLabel = result.databaseStatus === 'EXISTS'
-      ? 'SERVICE MATCH'
-      : result.databaseStatus === 'NOT_FOUND'
-        ? 'NO MATCH RETURNED'
-        : 'NOT CONNECTED';
-
-    databaseValue.textContent = databaseLabel;
-    registrationValue.textContent = result.databaseStatus === 'EXISTS'
-      ? (result.registrationStatus === 'REGISTERED' ? 'SERVICE SAYS REGISTERED' : 'SERVICE SAYS NOT REGISTERED')
-      : 'UNVERIFIED';
-    makeValue.textContent = result.databaseStatus === 'EXISTS' ? (result.make || '—') : '—';
-    modelValue.textContent = result.databaseStatus === 'EXISTS' ? (result.model || '—') : '—';
-
-    status.textContent = result.cacheHit ? 'SAVED RESULT' : databaseLabel;
-    status.dataset.state = result.databaseStatus === 'EXISTS'
-      ? 'found'
-      : result.databaseStatus === 'NOT_FOUND'
-        ? 'not-found'
-        : 'unavailable';
-
-    if (result.cacheHit && result.checkedAt) {
-      const checkedDate = new Date(result.checkedAt);
-      note.textContent = 'Saved lookup-service response · first checked ' + checkedDate.toLocaleString() +
-        '. Reused locally; it may be out of date. Use the official Excise link to check the current record.';
-    } else if (result.databaseStatus === 'UNAVAILABLE') {
-      note.textContent = result.message || 'No automatic official Excise connection is configured. Use the official portal link to verify this plate.';
-    } else if (result.databaseStatus === 'NOT_FOUND') {
-      note.textContent = 'The connected lookup service returned no matching record. This does not prove the vehicle is unregistered. Check the official Excise portal.';
-    } else {
-      const checkedDate = result.checkedAt ? new Date(result.checkedAt).toLocaleString() : 'just now';
-      note.textContent = 'Connected lookup service returned these details on ' + checkedDate +
-        '. Confirm the current registration record on the official Excise portal.';
-    }
-  }).catch((error) => {
-    console.warn('Vehicle database lookup failed:', error);
-    databaseValue.textContent = 'DATABASE UNAVAILABLE';
-    registrationValue.textContent = 'UNVERIFIED';
-    status.textContent = 'DATABASE UNAVAILABLE';
-    status.dataset.state = 'unavailable';
-    note.textContent = 'The vehicle database could not be reached. No registration result was assumed.';
-  });
-
-  return section;
-}
-
 function createPlateCard(plate, index) {
   const card = document.createElement('article');
   card.className = 'plate-card';
@@ -850,7 +724,7 @@ function createPlateCard(plate, index) {
   databaseStatus.className = 'database-save-status';
   databaseStatus.textContent = databaseStatusLabel(plate.databaseStatus);
 
-  card.append(identity, scorePanel, databaseStatus, createRegistryCheck(plate));
+  card.append(identity, scorePanel, databaseStatus);
 
   const scoreNote = document.createElement('p');
   scoreNote.className = 'score-note';
