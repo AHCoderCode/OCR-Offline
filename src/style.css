@@ -759,3 +759,87 @@ body { background: #050505; }
   .registry-actions { flex-direction: column; }
   .registry-copy, .registry-official-link { width: 100%; }
 }
+
+
+.database-save-status {
+  margin: 10px 0 0;
+  color: #75df9b;
+  font-size: 10px;
+  font-weight: 850;
+  letter-spacing: 1px;
+}
+.sync-password-dialog {
+  width: min(440px, calc(100% - 32px));
+  max-width: none;
+  padding: 0;
+  border: 1px solid #2b3930;
+  border-radius: 18px;
+  background: #101311;
+  color: var(--text);
+  box-shadow: 0 24px 80px rgba(0, 0, 0, .58);
+}
+.sync-password-dialog::backdrop {
+  background: rgba(0, 0, 0, .76);
+  backdrop-filter: blur(5px);
+}
+.sync-password-form {
+  display: grid;
+  gap: 12px;
+  padding: 24px;
+}
+.sync-password-form h2 {
+  margin: 0;
+  font-size: 19px;
+  letter-spacing: -.4px;
+}
+.sync-password-form > p {
+  margin: 0;
+  color: var(--soft);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.sync-password-form label {
+  margin-top: 5px;
+  color: var(--soft);
+  font-size: 11px;
+  font-weight: 750;
+}
+.sync-password-form input {
+  width: 100%;
+  min-height: 46px;
+  padding: 0 13px;
+  border: 1px solid #39443d;
+  border-radius: 10px;
+  outline: none;
+  background: #080a09;
+  color: var(--text);
+}
+.sync-password-form input:focus {
+  border-color: var(--green);
+}
+.sync-password-form .sync-password-error {
+  min-height: 16px;
+  color: #ff8585;
+  font-size: 11px;
+}
+.sync-password-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 9px;
+}
+.sync-password-actions button {
+  min-height: 40px;
+  padding: 0 15px;
+  border: 1px solid #354039;
+  border-radius: 9px;
+  background: #171c18;
+  color: var(--text);
+  font-size: 11px;
+  font-weight: 800;
+  cursor: pointer;
+}
+.sync-password-actions button[type="submit"] {
+  border-color: #36e889;
+  background: var(--green);
+  color: #041008;
+}
