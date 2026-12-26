@@ -26,6 +26,8 @@ Run the SQL in \`database/schema.sql\` in the TiDB SQL editor. Keep the TiDB con
 
 ## Deploy the API
 
+The TiDB Cloud cluster display name is `ocr-database`; its database is `ocr_master`; the central table is `plates`. The cluster display name is not the connection hostname. Copy the exact public endpoint hostname and database username from TiDB Cloud's Connect dialog.
+
 Deploy this repository to a Vercel project using the repository root as the project root. The API endpoint is \`/api/plates\`. Do not set the Vercel root directory to \`api\`.
 
 Add these Vercel environment variables to Production and Preview as needed:
