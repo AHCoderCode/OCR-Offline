@@ -44,7 +44,7 @@ The API uses TLS for the TiDB connection. Vercel environment variables are read 
 
 Set \`VITE_PLATE_SYNC_API_URL\` to the full HTTPS API URL, for example \`https://your-vercel-project.vercel.app/api/plates\`, for every build that will be installed on phones.
 
-For a GitHub Actions APK build, add \`VITE_PLATE_SYNC_API_URL\` as a GitHub Actions repository secret and expose it to the build step as an environment variable. The app cannot infer the public API hostname from its packaged Capacitor WebView.
+For a GitHub Actions APK build, add \`VITE_PLATE_SYNC_API_URL\` as a GitHub Actions repository variable and expose it to the \`npm run build:offline\` step as an environment variable. This URL is public configuration, not a database credential. The app cannot infer the public API hostname from its packaged Capacitor WebView.
 
 The first time a phone synchronizes, the app asks for the separate \`SYNC_ACCESS_PASSWORD\`. It then stores a short-lived bearer token in Android secure storage. The TiDB database password is never entered in the app. The bearer token expires after 30 days; the phone will ask for the shared sync password again when needed.
 
