@@ -138,6 +138,20 @@
           <div id="resultNotice" class="result-notice hidden" role="alert" aria-live="assertive"></div>
         </section>
       </section>
+      <dialog id="syncPasswordDialog" class="sync-password-dialog" aria-labelledby="syncPasswordTitle">
+        <form id="syncPasswordForm" class="sync-password-form">
+          <span class="panel-kicker">SHARED DATABASE</span>
+          <h2 id="syncPasswordTitle">Connect this phone</h2>
+          <p>Enter the shared app sync password provided for this database. This is not the TiDB database password.</p>
+          <label for="syncPasswordInput">App sync password</label>
+          <input id="syncPasswordInput" type="password" autocomplete="current-password" required>
+          <p id="syncPasswordError" class="sync-password-error" role="alert" aria-live="polite"></p>
+          <div class="sync-password-actions">
+            <button id="syncPasswordCancel" type="button">Not now</button>
+            <button type="submit">Connect</button>
+          </div>
+        </form>
+      </dialog>
       <div id="toast" class="toast" role="status" aria-live="polite"></div>
     </main>
     <script type="module" src="/src/main.js"></script>
