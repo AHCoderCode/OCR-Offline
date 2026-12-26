@@ -17,7 +17,10 @@
     "@capacitor/android": "^8.0.0",
     "@capacitor/core": "^8.0.0",
     "onnxruntime-web": "1.31.1",
-    "yaml": "^2.8.1"
+    "yaml": "^2.8.1",
+    "@capacitor-community/sqlite": "8.1.1",
+    "capacitor-secure-storage-plugin": "0.14.2",
+    "mysql2": "^3.14.0"
   },
   "devDependencies": {
     "@capacitor/cli": "^8.0.0",

@@ -3,6 +3,7 @@ import { canReadDirectPlateCrop, getDetectionCropBounds, getGuideCropBounds } fr
 import { deduplicatePlateResults } from './anpr/result-deduplication.js';
 import { lookupVehicle } from './vehicle-registry.js';
 import { buildOfficialExciseLookupUrl } from './official-excise.js';
+import { initializePlateDatabase, saveRecognizedPlate, syncAllPlates } from './plate-database.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -26,6 +27,7 @@ let modelsReady = false;
 let warmupPromise = null;
 let lastResults = [];
 let activeRunToken = 0;
+let plateDatabaseReady = Promise.resolve(null);
 let previewVersion = 0;
 let toastTimer = null;
 let cameraStream = null;
@@ -209,6 +211,7 @@ async function restoreSavedSession() {
     const savedPlates = Array.isArray(saved.plates) ? saved.plates : [];
     if (savedPlates.length) {
       renderResults({ plates: savedPlates });
+      await saveFinalResultsToDatabase(activeRunToken, false);
       showStatus('Restored your previous image and recognition results from this browser.', 'success');
     } else {
       showStatus('Your previous image has been restored from this browser.', 'success');
@@ -645,6 +648,17 @@ function modelScorePercent(plate) {
   return Math.round(Math.max(0, Math.min(1, value)) * 100);
 }
 
+function databaseStatusLabel(status) {
+  const labels = {
+    NEWLY_SAVED: 'NEWLY SAVED',
+    ALREADY_SAVED: 'ALREADY SAVED',
+    NOT_SAVED: 'NOT SAVED',
+    UNAVAILABLE: 'LOCAL DATABASE UNAVAILABLE'
+  };
+
+  return labels[status] || 'DATABASE CHECK PENDING';
+}
+
 function animateScore(valueElement, target) {
   if (target === null) {
     valueElement.textContent = '—';
@@ -832,7 +846,11 @@ function createPlateCard(plate, index) {
   fill.style.width = '0%';
   track.append(fill);
   scorePanel.append(scoreHeader, track);
-  card.append(identity, scorePanel, createRegistryCheck(plate));
+  const databaseStatus = document.createElement('p');
+  databaseStatus.className = 'database-save-status';
+  databaseStatus.textContent = databaseStatusLabel(plate.databaseStatus);
+
+  card.append(identity, scorePanel, databaseStatus, createRegistryCheck(plate));
 
   const scoreNote = document.createElement('p');
   scoreNote.className = 'score-note';
@@ -898,6 +916,71 @@ function renderResults(data, options = {}) {
   }
 }
 
+
+async function saveFinalResultsToDatabase(runToken, shouldSync = true) {
+  await plateDatabaseReady;
+
+  if (runToken !== activeRunToken) return;
+
+  const savedResults = [];
+
+  for (const plate of lastResults) {
+    if (runToken !== activeRunToken) return;
+
+    try {
+      const result = await saveRecognizedPlate(
+        plate.text,
+        modelScorePercent(plate)
+      );
+
+      savedResults.push({
+        ...plate,
+        databaseStatus: result.status
+      });
+    } catch (error) {
+      console.warn('Could not save the recognized plate locally:', error);
+      savedResults.push({
+        ...plate,
+        databaseStatus: 'NOT_SAVED'
+      });
+    }
+  }
+
+  if (runToken !== activeRunToken) return;
+
+  lastResults = savedResults;
+
+  const cards = plateResults.querySelectorAll('.plate-card');
+  cards.forEach((card, index) => {
+    const status = card.querySelector('.database-save-status');
+
+    if (status && savedResults[index]) {
+      status.textContent = databaseStatusLabel(savedResults[index].databaseStatus);
+    }
+  });
+
+  await persistCurrentState();
+
+  if (shouldSync && navigator.onLine) {
+    requestPlateSynchronization();
+  }
+}
+
+function requestPlateSynchronization() {
+  if (!navigator.onLine) return;
+
+  Promise.resolve(plateDatabaseReady)
+    .then(() => syncAllPlates())
+    .then((result) => {
+      if (result?.synchronized && (result.uploaded > 0 || result.downloaded > 0)) {
+        showToast('Shared database synchronized');
+      }
+    })
+    .catch((error) => {
+      console.warn('Shared plate synchronization will retry when the app reconnects:', error);
+    });
+}
+
 async function recognizePlate(preDetectedPlateCrop = null, imageOverride = null) {
   if (!selectedFile || isProcessing) return;
   if (!modelsReady) {
@@ -945,7 +1028,11 @@ async function recognizePlate(preDetectedPlateCrop = null, imageOverride = null)
 
     if (runToken !== activeRunToken) return;
     renderResults(result);
-    if (lastResults.length > 0) showToast('Scan complete');
+    if (lastResults.length > 0) {
+      await saveFinalResultsToDatabase(runToken);
+      if (runToken !== activeRunToken) return;
+      showToast('Scan complete');
+    }
   } catch (error) {
     if (runToken !== activeRunToken) return;
     console.error('Number-plate recognition error:', error);
@@ -1032,8 +1119,20 @@ window.addEventListener('pointerup', endCameraGuideDrag);
 window.addEventListener('pointercancel', endCameraGuideDrag);
 screen.orientation?.addEventListener?.('change', updateCameraFrameLayout);
 
+plateDatabaseReady = initializePlateDatabase().catch((error) => {
+  console.warn('Local plate database initialization failed:', error);
+  return null;
+});
+
+window.addEventListener('online', requestPlateSynchronization);
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) requestPlateSynchronization();
+});
+
 restoreSavedSession();
 startModelWarmup();
+
+if (navigator.onLine) requestPlateSynchronization();
 
 window.addEventListener('beforeunload', () => {
   stopLiveCamera();

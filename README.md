@@ -10,6 +10,10 @@ The Android APK is published automatically after the GitHub Actions build comple
 
 Open the release link on an Android phone, download the APK, and install it. Android may ask you to allow installation from the browser or file manager that opened the APK.
 
+## Shared offline plate database
+
+The shared plate database integration is documented in [Shared plate database setup](docs/SHARED-PLATE-DATABASE.md). It stores plate text and OCR confidence locally, queues offline records, and synchronizes with a hosted database when the phone is online. The first connection requires the app sync password; never enter or commit the TiDB database password in the APK or repository.
+
 ## Offline operation
 
 This build packages the exact browser-side recognition models and ONNX Runtime WebAssembly files into the app:
