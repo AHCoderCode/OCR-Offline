@@ -25,7 +25,7 @@ The app uses the WebAssembly-only ONNX Runtime build with the proxy worker disab
 
 ## Official Sindh Excise verification
 
-Each recognized plate card includes **Open official Excise lookup**. It opens the public [Sindh Excise vehicle-verification page](https://www.excise.gos.pk/online-services/vehicle-verification) with the recognized registration number supplied in the page URL. The user must select the correct vehicle category and complete the portal's security check.
+Each recognized plate card includes **Open official Excise lookup**. It opens the public [Sindh Excise vehicle-verification page](https://www.excise.gos.pk/online-services/vehicle-verification) and passes the recognized registration number in the `regno` query parameter. The portal may still require the user to enter the number again, select the correct vehicle category, and complete its security check.
 
 The public portal does not document an unrestricted machine-to-machine vehicle lookup API. Therefore this app does not scrape the portal, automate its security check, or claim that a plate is registered or unregistered based on a failed or missing lookup. The in-app automatic lookup remains disabled until an authorised live service is configured through `VITE_VEHICLE_LOOKUP_URL`. The local cache only reuses successful responses from that configured service; cached results can become stale. Cached lookups can be fast, but a live network lookup cannot be guaranteed to finish within 750 ms.
 
