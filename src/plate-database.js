@@ -60,15 +60,21 @@ async function getDatabase() {
         "CREATE TABLE IF NOT EXISTS plates (" +
           "plate TEXT PRIMARY KEY NOT NULL," +
           "confidence INTEGER NOT NULL CHECK (confidence >= 0 AND confidence <= 100)" +
-        ");" +
+        ");"
+      );
+      await db.execute(
         "CREATE TABLE IF NOT EXISTS pending_sync (" +
           "plate TEXT PRIMARY KEY NOT NULL" +
-        ");" +
+        ");"
+      );
+      await db.execute(
         "CREATE TABLE IF NOT EXISTS sync_state (" +
           "name TEXT PRIMARY KEY NOT NULL," +
           "value TEXT NOT NULL" +
-        ");" +
-        "INSERT OR IGNORE INTO sync_state (name, value) VALUES ('last_id', '0');"
+        ");"
+      );
+      await db.run(
+        "INSERT OR IGNORE INTO sync_state (name, value) VALUES ('last_id', '0')"
       );
 
       return db;
