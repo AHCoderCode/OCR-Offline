@@ -278,34 +278,50 @@ export async function saveRecognizedPlate(plateText, confidence) {
     };
   }
 
-  const inserted = await db.run(
-    "INSERT OR IGNORE INTO plates (plate, confidence) VALUES (?, ?)",
-    [plate, confidence]
-  );
+  await db.beginTransaction();
 
-  const wasInserted = Number(inserted?.changes?.changes || 0) > 0;
-
-  if (!wasInserted) {
-    const saved = await db.query(
-      "SELECT confidence FROM plates WHERE plate = ? LIMIT 1",
-      [plate]
+  try {
+    const inserted = await db.run(
+      "INSERT OR IGNORE INTO plates (plate, confidence) VALUES (?, ?)",
+      [plate, confidence],
+      false
     );
 
+    const wasInserted = Number(inserted?.changes?.changes || 0) > 0;
+
+    if (wasInserted) {
+      await db.run(
+        "INSERT OR IGNORE INTO pending_sync (plate) VALUES (?)",
+        [plate],
+        false
+      );
+    }
+
+    await db.commitTransaction();
+
+    if (!wasInserted) {
+      const saved = await db.query(
+        "SELECT confidence FROM plates WHERE plate = ? LIMIT 1",
+        [plate]
+      );
+
+      return {
+        status: "ALREADY_SAVED",
+        confidence: Number(saved.values?.[0]?.confidence ?? confidence)
+      };
+    }
+
     return {
-      status: "ALREADY_SAVED",
-      confidence: Number(saved.values?.[0]?.confidence ?? confidence)
+      status: "NEWLY_SAVED",
+      confidence
     };
+  } catch (error) {
+    try {
+      await db.rollbackTransaction();
+    } catch {
+    }
+    throw error;
   }
-
-  await db.run(
-    "INSERT OR IGNORE INTO pending_sync (plate) VALUES (?)",
-    [plate]
-  );
-
-  return {
-    status: "NEWLY_SAVED",
-    confidence
-  };
 }
 
 async function getLastSyncId(db) {
