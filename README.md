@@ -23,6 +23,12 @@ The app uses the WebAssembly-only ONNX Runtime build with the proxy worker disab
 
 **Offline boundary:** downloading and installing the APK requires an internet connection. After installation, scanning runs on-device without OCR.space, a cloud OCR service, an API key, or a running server. The app accepts image files up to 30 MB and a decoded size up to 30 megapixels. JPEG, PNG, GIF, BMP and WebP are common device formats; HEIC/HEIF and AVIF support depends on the Android version and device codecs. Non-image documents such as PDF files are not plate-image inputs.
 
+## Official Sindh Excise verification
+
+Each recognized plate card includes **Open official Excise lookup**. It opens the public [Sindh Excise vehicle-verification page](https://www.excise.gos.pk/online-services/vehicle-verification) and passes the recognized registration number in the `regno` query parameter. The portal may still require the user to enter the number again, select the correct vehicle category, and complete its security check.
+
+The public portal does not document an unrestricted machine-to-machine vehicle lookup API. Therefore this app does not scrape the portal, automate its security check, or claim that a plate is registered or unregistered based on a failed or missing lookup. The in-app automatic lookup remains disabled until an authorised live service is configured through `VITE_VEHICLE_LOOKUP_URL`. The local cache only reuses successful responses from that configured service; cached results can become stale. Cached lookups can be fast, but a live network lookup cannot be guaranteed to finish within 750 ms.
+
 ## Build locally
 
 Requirements: Node.js 24+, Android Studio/Android SDK, and Java 21.

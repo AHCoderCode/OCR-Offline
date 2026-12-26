@@ -1,7 +1,7 @@
 const DATABASE_NAME = 'ocr-offline-vehicle-results';
 const DATABASE_VERSION = 1;
 const STORE_NAME = 'vehicle-results';
-const LOOKUP_TIMEOUT_MS = 750;
+const LOOKUP_TIMEOUT_MS = 10000;
 const inFlightLookups = new Map();
 
 export function normalizePlateNumber(value) {
@@ -104,7 +104,7 @@ function unavailable(message) {
 async function requestVehicleResult(plate) {
   const endpoint = String(import.meta.env?.VITE_VEHICLE_LOOKUP_URL || '').trim();
   if (!endpoint) {
-    return unavailable('DATABASE UNAVAILABLE · No authorised vehicle database service is connected to this APK.');
+    return unavailable('OFFICIAL LOOKUP NOT CONNECTED · No authorised live Excise connector is configured. Use the official portal link to complete verification.');
   }
 
   const controller = new AbortController();
@@ -135,7 +135,7 @@ async function requestVehicleResult(plate) {
     return { ...normalized, cacheHit: false };
   } catch (error) {
     const message = error?.name === 'AbortError'
-      ? 'DATABASE UNAVAILABLE · The lookup exceeded the 0.75-second limit.'
+      ? 'DATABASE UNAVAILABLE · The connected lookup service did not respond within 10 seconds.'
       : 'DATABASE UNAVAILABLE · The vehicle database could not be reached.';
     return unavailable(message);
   } finally {

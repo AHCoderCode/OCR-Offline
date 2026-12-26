@@ -2,6 +2,7 @@ import './style.css';
 import { canReadDirectPlateCrop, getDetectionCropBounds, getGuideCropBounds } from './anpr/camera-crop.js';
 import { deduplicatePlateResults } from './anpr/result-deduplication.js';
 import { lookupVehicle } from './vehicle-registry.js';
+import { buildOfficialExciseLookupUrl } from './official-excise.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -671,7 +672,7 @@ function createRegistryCheck(plate) {
 
   const title = document.createElement('span');
   title.className = 'registry-title';
-  title.textContent = 'VEHICLE DATABASE';
+  title.textContent = 'VEHICLE RECORD LOOKUP';
 
   const status = document.createElement('span');
   status.className = 'registry-status';
@@ -703,7 +704,7 @@ function createRegistryCheck(plate) {
 
   const note = document.createElement('p');
   note.className = 'registry-note';
-  note.textContent = 'Checking the vehicle database. Successful results are saved in this app for repeat checks.';
+  note.textContent = 'Automatic official database access is not available in this build. Open the official Excise portal and complete its security check to view the authoritative record.';
 
   const actions = document.createElement('div');
   actions.className = 'registry-actions';
@@ -723,19 +724,32 @@ function createRegistryCheck(plate) {
       showToast('Copy is unavailable on this device');
     }
   });
-  actions.append(copyButton);
+  const officialLookup = document.createElement('a');
+  officialLookup.className = 'registry-official-link';
+  officialLookup.textContent = 'Open official Excise lookup';
+  officialLookup.target = '_blank';
+  officialLookup.rel = 'noopener noreferrer';
+  officialLookup.href = buildOfficialExciseLookupUrl(registration) || '';
+  if (!officialLookup.href) {
+    officialLookup.removeAttribute('href');
+    officialLookup.setAttribute('aria-disabled', 'true');
+  } else {
+    officialLookup.setAttribute('aria-label', 'Verify ' + registration + ' on the official Sindh Excise portal');
+  }
+
+  actions.append(copyButton, officialLookup);
   section.append(heading, fields, note, actions);
 
   lookupVehicle(registration).then((result) => {
     const databaseLabel = result.databaseStatus === 'EXISTS'
-      ? 'EXISTS'
+      ? 'SERVICE MATCH'
       : result.databaseStatus === 'NOT_FOUND'
-        ? 'CAR NOT IN DATABASE'
-        : 'DATABASE UNAVAILABLE';
+        ? 'NO MATCH RETURNED'
+        : 'NOT CONNECTED';
 
     databaseValue.textContent = databaseLabel;
     registrationValue.textContent = result.databaseStatus === 'EXISTS'
-      ? result.registrationStatus
+      ? (result.registrationStatus === 'REGISTERED' ? 'SERVICE SAYS REGISTERED' : 'SERVICE SAYS NOT REGISTERED')
       : 'UNVERIFIED';
     makeValue.textContent = result.databaseStatus === 'EXISTS' ? (result.make || '—') : '—';
     modelValue.textContent = result.databaseStatus === 'EXISTS' ? (result.model || '—') : '—';
@@ -749,14 +763,16 @@ function createRegistryCheck(plate) {
 
     if (result.cacheHit && result.checkedAt) {
       const checkedDate = new Date(result.checkedAt);
-      note.textContent = 'Saved result · first checked ' + checkedDate.toLocaleString() +
-        '. Reused from this app without another database request.';
+      note.textContent = 'Saved lookup-service response · first checked ' + checkedDate.toLocaleString() +
+        '. Reused locally; it may be out of date. Use the official Excise link to check the current record.';
     } else if (result.databaseStatus === 'UNAVAILABLE') {
-      note.textContent = result.message || 'The vehicle database could not be reached. No registration result was assumed.';
+      note.textContent = result.message || 'No automatic official Excise connection is configured. Use the official portal link to verify this plate.';
+    } else if (result.databaseStatus === 'NOT_FOUND') {
+      note.textContent = 'The connected lookup service returned no matching record. This does not prove the vehicle is unregistered. Check the official Excise portal.';
     } else {
       const checkedDate = result.checkedAt ? new Date(result.checkedAt).toLocaleString() : 'just now';
-      note.textContent = 'Verified database response saved in this app on ' + checkedDate +
-        '. The saved result will be reused for this plate.';
+      note.textContent = 'Connected lookup service returned these details on ' + checkedDate +
+        '. Confirm the current registration record on the official Excise portal.';
     }
   }).catch((error) => {
     console.warn('Vehicle database lookup failed:', error);
