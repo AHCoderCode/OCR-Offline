@@ -56,3 +56,8 @@ test('full-screen camera keeps manual controls reachable without exposing page c
   assert.match(main, /closeCameraBtn.*addEventListener\('click'/);
   assert.match(styles, /body\.native-camera-active \.camera-controls\s*\{[^}]*grid-template-columns:\s*1fr 1fr 1fr/s);
 });
+
+test('completed plate saves always attempt shared synchronization', () => {
+  assert.match(main, /if \(shouldSync\)\s*\{\s*requestPlateSynchronization\(\);/);
+  assert.doesNotMatch(main, /if \(shouldSync && navigator\.onLine\)/);
+});
