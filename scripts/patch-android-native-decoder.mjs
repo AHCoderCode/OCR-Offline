@@ -23,6 +23,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(NativeImageDecoderPlugin.class);
         super.onCreate(savedInstanceState);
         getWindow().setBackgroundDrawable(new ColorDrawable(Color.BLACK));
+        getWindow().getDecorView().setBackgroundColor(Color.BLACK);
         getWindow().setStatusBarColor(Color.BLACK);
         getWindow().setNavigationBarColor(Color.BLACK);
     }
