@@ -407,8 +407,6 @@ async function stopLiveCamera() {
     video.classList.remove('hidden');
   }
 
-  unlockNativeCameraPage();
-
   document.documentElement.classList.remove('native-camera-active');
   document.body.classList.remove('native-camera-active');
   $('uploadPanel')?.classList.remove('native-camera-active');
@@ -416,6 +414,7 @@ async function stopLiveCamera() {
   const stage = $('cameraStage');
   if (stage) stage.classList.add('hidden');
   restoreCameraStageToPanel();
+  unlockNativeCameraPage();
 
   const flash = $('flashBtn');
   if (flash) {
