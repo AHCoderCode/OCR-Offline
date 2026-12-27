@@ -1094,12 +1094,17 @@ function requestPlateSynchronization() {
   Promise.resolve(plateDatabaseReady)
     .then(() => syncAllPlates())
     .then((result) => {
-      if (result?.synchronized && (result.uploaded > 0 || result.downloaded > 0)) {
-        showToast('Shared database synchronized');
+      if (result?.synchronized) {
+        if (result.uploaded > 0 || result.downloaded > 0) {
+          showToast('Shared database synchronized');
+        } else {
+          showToast('Shared database connected');
+        }
       }
     })
     .catch((error) => {
       console.warn('Shared plate synchronization will retry when the app reconnects:', error);
+      showToast('Shared database unavailable. Scans remain saved on this phone.');
     });
 }
 
@@ -1234,6 +1239,10 @@ $('liveBtn').addEventListener('click', () => {
 });
 $('flashBtn').addEventListener('click', toggleCameraLight);
 $('captureBtn').addEventListener('click', () => captureLivePhoto(false));
+$('closeCameraBtn').addEventListener('click', async () => {
+  await stopLiveCamera();
+  showStatus('Live camera closed.');
+});
 $('cameraGuide').addEventListener('pointerdown', beginCameraGuideDrag);
 window.addEventListener('pointermove', moveCameraGuideDrag);
 window.addEventListener('pointerup', endCameraGuideDrag);
