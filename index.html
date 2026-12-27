@@ -138,7 +138,11 @@
           <div id="resultNotice" class="result-notice hidden" role="alert" aria-live="assertive"></div>
         </section>
       </section>
-      <dialog id="syncPasswordDialog" class="sync-password-dialog" aria-labelledby="syncPasswordTitle">
+
+      <div id="toast" class="toast" role="status" aria-live="polite"></div>
+    </main>
+
+    <dialog id="syncPasswordDialog" class="sync-password-dialog" aria-labelledby="syncPasswordTitle">
         <form id="syncPasswordForm" class="sync-password-form">
           <span class="panel-kicker">SHARED DATABASE</span>
           <h2 id="syncPasswordTitle">Connect this phone</h2>
@@ -152,8 +156,6 @@
           </div>
         </form>
       </dialog>
-      <div id="toast" class="toast" role="status" aria-live="polite"></div>
-    </main>
     <script type="module" src="/src/main.js"></script>
   </body>
 </html>
