@@ -1085,7 +1085,7 @@ async function saveFinalResultsToDatabase(runToken, shouldSync = true) {
 
   await persistCurrentState();
 
-  if (shouldSync && navigator.onLine) {
+  if (shouldSync) {
     requestPlateSynchronization();
   }
 }
