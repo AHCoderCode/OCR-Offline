@@ -23,6 +23,9 @@ test('native preview locks page scrolling and restores the previous position', (
   assert.match(main, /window\.scrollTo\(saved\.scrollX, saved\.scrollY\)/);
 });
 
-test('live capture persists the captured image before starting OCR', () => {
-  assert.match(main, /await handleFile\(file, sourceFrame\);[\s\S]*?await recognizePlate\(fastReaderCrop, sourceFrame\)/);
+test('live capture persists a full-resolution still and uses the complete recognition pipeline', () => {
+  assert.ok(main.includes("nativeCameraPreview.capture({ quality: 98 })"));
+  assert.ok(main.includes("await handleFile(file);"));
+  assert.ok(main.includes("await recognizePlate();"));
+  assert.doesNotMatch(main, /readDetectedPlateCrop/);
 });
