@@ -54,9 +54,9 @@ test('sync password dialog stays interactive while the full-screen camera hides 
   const dialogPosition = html.indexOf('<dialog id="syncPasswordDialog"');
   const appShellEnd = html.indexOf('</main>');
   assert.ok(dialogPosition > appShellEnd, 'password dialog must be a direct body child, outside the hidden app shell');
-  assert.match(styles, /\\.sync-password-dialog\\s*\\{[^}]*pointer-events:\\s*auto/s);
-  assert.match(styles, /\\.sync-password-form input\\s*\\{[^}]*touch-action:\\s*manipulation/s);
-  assert.match(styles, /\\.sync-password-actions button\\s*\\{[^}]*pointer-events:\\s*auto/s);
+  assert.ok(styles.includes(".sync-password-dialog {\n  position: fixed;\n  z-index: 2147483647;\n  pointer-events: auto;"));
+  assert.ok(styles.includes(".sync-password-form input {\n  pointer-events: auto;\n  touch-action: manipulation;"));
+  assert.ok(styles.includes(".sync-password-actions button {\n  pointer-events: auto;\n  touch-action: manipulation;"));
 });
 
 test('full-screen camera keeps manual controls reachable without exposing page controls', async () => {
