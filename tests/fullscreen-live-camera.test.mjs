@@ -50,6 +50,15 @@ test('live camera photo is saved before OCR starts', () => {
   assert.match(main, /const imageSaved = await handleFile\(file, sourceFrame\);[\s\S]*?await recognizePlate\(fastReaderCrop, sourceFrame\)/);
 });
 
+test('sync password dialog stays interactive while the full-screen camera hides the app shell', () => {
+  const dialogPosition = html.indexOf('<dialog id="syncPasswordDialog"');
+  const appShellEnd = html.indexOf('</main>');
+  assert.ok(dialogPosition > appShellEnd, 'password dialog must be a direct body child, outside the hidden app shell');
+  assert.match(styles, /\\.sync-password-dialog\\s*\\{[^}]*pointer-events:\\s*auto/s);
+  assert.match(styles, /\\.sync-password-form input\\s*\\{[^}]*touch-action:\\s*manipulation/s);
+  assert.match(styles, /\\.sync-password-actions button\\s*\\{[^}]*pointer-events:\\s*auto/s);
+});
+
 test('full-screen camera keeps manual controls reachable without exposing page controls', async () => {
   const html = await readFile(new URL('../index.html', import.meta.url), 'utf8');
   assert.match(html, /id="closeCameraBtn"/);
