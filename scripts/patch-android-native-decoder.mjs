@@ -27,21 +27,21 @@ await writeFile(activityPath, activity, 'utf8');
 
 const manifestPath = resolve('android/app/src/main/AndroidManifest.xml');
 let manifest = await readFile(manifestPath, 'utf8');
-const cameraPermissionPattern = /<uses-permission\\b[^>]*\\bandroid:name=["']android\\.permission\\.CAMERA["'][^>]*\\/?>/;
+const cameraPermissionPattern = /<uses-permission\b[^>]*\bandroid:name=["']android\.permission\.CAMERA["'][^>]*\/?>/;
 if (!cameraPermissionPattern.test(manifest)) {
   const applicationTag = manifest.indexOf('<application');
   if (applicationTag < 0) throw new Error('Android manifest has no application element.');
   manifest = manifest.slice(0, applicationTag) +
-    '    <uses-permission android:name="android.permission.CAMERA" />\\n' +
+    '    <uses-permission android:name="android.permission.CAMERA" />\n' +
     manifest.slice(applicationTag);
 }
 
-const cameraFeaturePattern = /<uses-feature\\b[^>]*\\bandroid:name=["']android\\.hardware\\.camera["'][^>]*\\/?>/;
+const cameraFeaturePattern = /<uses-feature\b[^>]*\bandroid:name=["']android\.hardware\.camera["'][^>]*\/?>/;
 if (!cameraFeaturePattern.test(manifest)) {
   const applicationTag = manifest.indexOf('<application');
   if (applicationTag < 0) throw new Error('Android manifest has no application element.');
   manifest = manifest.slice(0, applicationTag) +
-    '    <uses-feature android:name="android.hardware.camera" android:required="false" />\\n' +
+    '    <uses-feature android:name="android.hardware.camera" android:required="false" />\n' +
     manifest.slice(applicationTag);
 }
 
