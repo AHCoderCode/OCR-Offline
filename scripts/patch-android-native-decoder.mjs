@@ -27,13 +27,26 @@ await writeFile(activityPath, activity, 'utf8');
 
 const manifestPath = resolve('android/app/src/main/AndroidManifest.xml');
 let manifest = await readFile(manifestPath, 'utf8');
-if (!manifest.includes('android.permission.CAMERA')) {
+const cameraPermissionPattern = /<uses-permission\\b[^>]*\\bandroid:name=["']android\\.permission\\.CAMERA["'][^>]*\\/?>/;
+if (!cameraPermissionPattern.test(manifest)) {
   const applicationTag = manifest.indexOf('<application');
   if (applicationTag < 0) throw new Error('Android manifest has no application element.');
   manifest = manifest.slice(0, applicationTag) +
-    '    <uses-permission android:name="android.permission.CAMERA" />\n' +
-    '    <uses-feature android:name="android.hardware.camera" android:required="false" />\n\n' +
+    '    <uses-permission android:name="android.permission.CAMERA" />\\n' +
     manifest.slice(applicationTag);
-  await writeFile(manifestPath, manifest, 'utf8');
 }
-console.log('Installed the native image decoder and enabled runtime camera permission.');
+
+const cameraFeaturePattern = /<uses-feature\\b[^>]*\\bandroid:name=["']android\\.hardware\\.camera["'][^>]*\\/?>/;
+if (!cameraFeaturePattern.test(manifest)) {
+  const applicationTag = manifest.indexOf('<application');
+  if (applicationTag < 0) throw new Error('Android manifest has no application element.');
+  manifest = manifest.slice(0, applicationTag) +
+    '    <uses-feature android:name="android.hardware.camera" android:required="false" />\\n' +
+    manifest.slice(applicationTag);
+}
+
+if (!cameraPermissionPattern.test(manifest)) {
+  throw new Error('Android camera permission is missing from the generated manifest.');
+}
+await writeFile(manifestPath, manifest, 'utf8');
+console.log('Installed the native image decoder and verified Android runtime camera permission.');
