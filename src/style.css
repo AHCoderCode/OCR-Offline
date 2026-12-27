@@ -510,6 +510,22 @@ body { background: #050505; }
   border-radius: 14px;
   background: #080c09;
 }
+html.native-camera-active,
+body.native-camera-active {
+  background: transparent !important;
+}
+body.native-camera-active .upload-panel.native-camera-active {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+}
+.upload-panel.native-camera-active .camera-stage {
+  background: transparent;
+  border-color: transparent;
+}
+.camera-frame {
+  background: transparent;
+}
 .camera-frame {
   position: relative;
   overflow: hidden;
@@ -633,10 +649,10 @@ body { background: #050505; }
 .camera-handle.bottom-right::after { right: 0; }
 .camera-handle.bottom-left::after,
 .camera-handle.bottom-right::after { bottom: 0; }
-.camera-controls { grid-template-columns: 1fr 1fr 1.2fr; }
+.camera-controls { grid-template-columns: 1fr 1.2fr; }
 .camera-control, .camera-capture { min-width: 0; }
 @media (max-width: 420px) {
-  .camera-controls { grid-template-columns: 1fr 1fr 1.15fr; }
+  .camera-controls { grid-template-columns: 1fr 1.15fr; }
   .camera-handle { width: 26px; height: 26px; }
   .camera-handle::before { width: 26px; }
   .camera-handle::after { height: 26px; }
@@ -644,11 +660,32 @@ body { background: #050505; }
 
 
 .database-save-status {
-  margin: 10px 0 0;
-  color: #75df9b;
-  font-size: 10px;
-  font-weight: 850;
-  letter-spacing: 1px;
+  display: flex;
+  min-height: 46px;
+  align-items: center;
+  justify-content: center;
+  margin: 12px 0 0;
+  padding: 12px 14px;
+  border: 1px solid rgba(117, 223, 155, .35);
+  border-radius: 11px;
+  background: rgba(40, 90, 58, .22);
+  color: #9af0b5;
+  font-size: 13px;
+  font-weight: 900;
+  letter-spacing: .7px;
+  line-height: 1.35;
+  text-align: center;
+}
+.database-save-status[data-status="ALREADY_SAVED"] {
+  border-color: rgba(135, 177, 236, .4);
+  background: rgba(41, 64, 100, .2);
+  color: #bdd7ff;
+}
+.database-save-status[data-status="NOT_SAVED"],
+.database-save-status[data-status="UNAVAILABLE"] {
+  border-color: rgba(255, 170, 120, .42);
+  background: rgba(100, 55, 28, .2);
+  color: #ffbf95;
 }
 .sync-password-dialog {
   width: min(440px, calc(100% - 32px));
