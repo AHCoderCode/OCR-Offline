@@ -834,8 +834,8 @@ body.native-camera-active .camera-hint {
 body.native-camera-active .camera-controls {
   grid-row: 3 !important;
   z-index: 2 !important;
-  grid-template-columns: 1fr 1fr !important;
-  gap: 10px !important;
+  grid-template-columns: 1fr 1fr 1fr !important;
+  gap: 8px !important;
 }
 
 body.native-camera-active .camera-control,
