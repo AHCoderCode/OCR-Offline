@@ -34,6 +34,7 @@ let cameraStream = null;
 let cameraTrack = null;
 let nativeCameraPreview = null;
 let nativeCameraActive = false;
+let nativeCameraScrollLock = null;
 let torchEnabled = false;
 let autoRecognitionEnabled = false;
 let autoDetectionBusy = false;
@@ -290,8 +291,9 @@ function handleFile(file, decodedImage = null) {
   showStatus('Image ready. Preparing the compact plate models…');
   setResultSummary('Ready to recognize');
   drawPreview();
-  persistCurrentState();
+  const imageSave = persistCurrentState();
   startModelWarmup();
+  return imageSave;
 }
 
 
@@ -307,6 +309,54 @@ function stopAutoRecognition() {
 
 function isLiveCameraActive() {
   return Boolean(cameraStream || nativeCameraActive);
+}
+
+function lockNativeCameraPage() {
+  if (nativeCameraScrollLock) return;
+
+  const html = document.documentElement;
+  const body = document.body;
+  const scrollX = window.scrollX;
+  const scrollY = window.scrollY;
+
+  nativeCameraScrollLock = {
+    scrollX,
+    scrollY,
+    htmlOverflow: html.style.overflow,
+    bodyPosition: body.style.position,
+    bodyTop: body.style.top,
+    bodyLeft: body.style.left,
+    bodyWidth: body.style.width,
+    bodyOverflow: body.style.overflow,
+    bodyOverscrollBehavior: body.style.overscrollBehavior
+  };
+
+  html.style.overflow = 'hidden';
+  body.style.position = 'fixed';
+  body.style.top = '-' + scrollY + 'px';
+  body.style.left = '-' + scrollX + 'px';
+  body.style.width = '100%';
+  body.style.overflow = 'hidden';
+  body.style.overscrollBehavior = 'none';
+}
+
+function unlockNativeCameraPage() {
+  const saved = nativeCameraScrollLock;
+  if (!saved) return;
+
+  nativeCameraScrollLock = null;
+  const html = document.documentElement;
+  const body = document.body;
+
+  html.style.overflow = saved.htmlOverflow;
+  body.style.position = saved.bodyPosition;
+  body.style.top = saved.bodyTop;
+  body.style.left = saved.bodyLeft;
+  body.style.width = saved.bodyWidth;
+  body.style.overflow = saved.bodyOverflow;
+  body.style.overscrollBehavior = saved.bodyOverscrollBehavior;
+
+  window.scrollTo(saved.scrollX, saved.scrollY);
 }
 
 async function stopLiveCamera() {
@@ -337,6 +387,8 @@ async function stopLiveCamera() {
     video.srcObject = null;
     video.classList.remove('hidden');
   }
+
+  unlockNativeCameraPage();
 
   document.documentElement.classList.remove('native-camera-active');
   document.body.classList.remove('native-camera-active');
@@ -390,6 +442,7 @@ async function openLiveCamera() {
       document.documentElement.classList.add('native-camera-active');
       document.body.classList.add('native-camera-active');
       $('uploadPanel')?.classList.add('native-camera-active');
+      lockNativeCameraPage();
 
       await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
       const frameRect = $('cameraFrame').getBoundingClientRect();
@@ -460,11 +513,14 @@ async function openLiveCamera() {
     return true;
   } catch (error) {
     await stopLiveCamera();
-    const message = error?.name === 'NotAllowedError'
-      ? 'Camera permission was not granted.'
+    const errorMessage = String(error?.message || '');
+    const permissionDenied = error?.name === 'NotAllowedError' ||
+      /permission.*(denied|not granted)|denied.*permission/i.test(errorMessage);
+    const message = permissionDenied
+      ? 'Camera access is blocked. Enable Camera permission for OCR Offline in Android app settings, then try again.'
       : error?.name === 'NotFoundError'
         ? 'No rear camera was found on this device.'
-        : 'The camera could not start. Check camera permission and try again.';
+        : 'The camera could not start. Close other camera apps and try again.';
     console.warn('Live camera startup failed:', error);
     showStatus(message, 'error');
     return false;
@@ -791,7 +847,7 @@ async function captureLivePhoto(
   }
 
   const file = new File([blob], 'live-capture-' + Date.now() + '.jpg', { type: 'image/jpeg' });
-  handleFile(file, sourceFrame);
+  await handleFile(file, sourceFrame);
   showToast(autoCapture
     ? 'Image saved. Camera closed. Reading the detected plate…'
     : 'Image saved. Camera closed. Scanning…');
