@@ -2,6 +2,7 @@ import './style.css';
 import { Capacitor } from '@capacitor/core';
 import { canReadDirectPlateCrop, getDetectionCropBounds } from './anpr/camera-crop.js';
 import { deduplicatePlateResults } from './anpr/result-deduplication.js';
+import { shouldCaptureLivePlate } from './anpr/live-capture.js';
 import { initializePlateDatabase, saveRecognizedPlate, syncAllPlates } from './plate-database.js';
 
 const $ = (id) => document.getElementById(id);
@@ -40,6 +41,7 @@ let autoDetectionTimer = null;
 let autoPreviousBox = null;
 let autoPreviousStreak = 0;
 let autoDetectionFailures = 0;
+let autoCaptureClaimed = false;
 let autoFrameCanvas = null;
 let cameraGuideBox = { left: 0.07, top: 0.35, right: 0.93, bottom: 0.65 };
 let cameraGuideDrag = null;
@@ -295,7 +297,6 @@ function handleFile(file, decodedImage = null) {
 
 function stopAutoRecognition() {
   autoRecognitionEnabled = false;
-  autoDetectionBusy = false;
   autoPreviousBox = null;
   autoPreviousStreak = 0;
   if (autoDetectionTimer !== null) {
@@ -390,6 +391,7 @@ async function openLiveCamera() {
       document.body.classList.add('native-camera-active');
       $('uploadPanel')?.classList.add('native-camera-active');
 
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
       const frameRect = $('cameraFrame').getBoundingClientRect();
       if (frameRect.width < 80 || frameRect.height < 80) {
         throw new Error('The camera preview area is not ready yet.');
@@ -527,7 +529,6 @@ async function captureCameraFrameSample() {
   if (nativeCameraActive && nativeCameraPreview) {
     const sample = await nativeCameraPreview.captureSample({ quality: 88 });
     const frame = await canvasFromBase64Image(sample?.value);
-    updateCameraFrameLayout(frame.width, frame.height);
     return frame;
   }
 
@@ -600,8 +601,14 @@ async function scanAutoRecognitionFrame() {
         }
         autoPreviousBox = candidate.box;
 
-        if (autoPreviousStreak >= 2) {
-          showStatus('Plate detected. Saving the frame and closing the camera…', 'success');
+        if (!autoCaptureClaimed && shouldCaptureLivePlate(candidate.detection_score, autoPreviousStreak)) {
+          autoCaptureClaimed = true;
+          autoRecognitionEnabled = false;
+          if (autoDetectionTimer !== null) {
+            window.clearTimeout(autoDetectionTimer);
+            autoDetectionTimer = null;
+          }
+          showStatus('Plate detected. Closing the camera and recognizing…', 'success');
           await captureLivePhoto(true, candidate.box, detectionFrame, sourceFrame);
           return;
         }
@@ -631,6 +638,7 @@ async function scanAutoRecognitionFrame() {
 
 function startAutoRecognition() {
   if (isProcessing || !isLiveCameraActive() || !modelsReady || autoRecognitionEnabled) return;
+  autoCaptureClaimed = false;
   autoRecognitionEnabled = true;
   autoDetectionFailures = 0;
   autoPreviousBox = null;
@@ -744,6 +752,9 @@ async function captureLivePhoto(
     return;
   }
 
+  stopAutoRecognition();
+  await stopLiveCamera();
+
   let readerCrop = null;
   if (autoCapture && detectedBox && detectionFrame?.width && detectionFrame?.height) {
     const bounds = getDetectionCropBounds(
@@ -772,8 +783,6 @@ async function captureLivePhoto(
       );
     }
   }
-
-  await stopLiveCamera();
 
   const blob = await new Promise((resolve) => sourceFrame.toBlob(resolve, 'image/jpeg', 0.92));
   if (!blob || blob.size === 0) {
