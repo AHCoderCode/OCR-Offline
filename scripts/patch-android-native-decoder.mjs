@@ -12,6 +12,8 @@ await writeFile(pluginPath, plugin, 'utf8');
 
 const activity = `package com.ahcoder.ocr.offline;
 
+import android.graphics.Color;
+import android.graphics.drawable.ColorDrawable;
 import android.os.Bundle;
 import com.getcapacitor.BridgeActivity;
 
@@ -20,6 +22,9 @@ public class MainActivity extends BridgeActivity {
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(NativeImageDecoderPlugin.class);
         super.onCreate(savedInstanceState);
+        getWindow().setBackgroundDrawable(new ColorDrawable(Color.BLACK));
+        getWindow().setStatusBarColor(Color.BLACK);
+        getWindow().setNavigationBarColor(Color.BLACK);
     }
 }
 `;
