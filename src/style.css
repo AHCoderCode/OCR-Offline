@@ -510,22 +510,6 @@ body { background: #050505; }
   border-radius: 14px;
   background: #080c09;
 }
-html.native-camera-active,
-body.native-camera-active {
-  background: transparent !important;
-}
-body.native-camera-active .upload-panel.native-camera-active {
-  background: transparent;
-  border-color: transparent;
-  box-shadow: none;
-}
-.upload-panel.native-camera-active .camera-stage {
-  background: transparent;
-  border-color: transparent;
-}
-.camera-frame {
-  background: transparent;
-}
 .camera-frame {
   position: relative;
   overflow: hidden;
@@ -764,19 +748,16 @@ body.native-camera-active .upload-panel.native-camera-active {
 }
 
 
-/* Native Android camera-preview layering: only the camera window stays transparent. */
-body.native-camera-active .app-shell {
-  background: transparent !important;
+/* Keep the original dark interface opaque around the native camera viewport. */
+html.native-camera-active,
+body.native-camera-active {
+  background-color: #050505 !important;
+  overflow: hidden !important;
+  overscroll-behavior: none !important;
 }
-body.native-camera-active .upload-panel.native-camera-active,
-body.native-camera-active .upload-panel.native-camera-active .camera-stage,
 body.native-camera-active #cameraFrame,
 body.native-camera-active .camera-frame {
   background: transparent !important;
-}
-body.native-camera-active .upload-panel.native-camera-active {
-  border-color: transparent !important;
-  box-shadow: none !important;
 }
 body.native-camera-active .panel {
   animation: none !important;

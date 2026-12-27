@@ -53,6 +53,9 @@ jobs:
       - name: Install native Android image decoder
         run: node scripts/patch-android-native-decoder.mjs
 
+      - name: Verify Android camera permission declaration
+        run: grep -F 'android.permission.CAMERA' android/app/src/main/AndroidManifest.xml
+
       - name: Fix native camera preview shutdown and background
         run: node scripts/patch-camera-preview-lifecycle.mjs
 
@@ -78,6 +81,8 @@ jobs:
           unzip -Z1 ../build/OCR-Offline.apk | tee ../build/apk-files.txt
           grep -F 'ort-wasm-simd-threaded.mjs' ../build/apk-files.txt
           grep -F 'ort-wasm-simd-threaded.wasm' ../build/apk-files.txt
+          $ANDROID_HOME/build-tools/36.0.0/aapt dump permissions ../build/OCR-Offline.apk | tee ../build/apk-permissions.txt
+          grep -F 'android.permission.CAMERA' ../build/apk-permissions.txt
 
       - name: Upload APK workflow artifact
         uses: actions/upload-artifact@v4
