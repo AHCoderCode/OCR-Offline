@@ -1,0 +1,73 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+
+const [main, styles, database, androidPatch] = await Promise.all([
+  readFile(new URL('../src/main.js', import.meta.url), 'utf8'),
+  readFile(new URL('../src/style.css', import.meta.url), 'utf8'),
+  readFile(new URL('../src/plate-database.js', import.meta.url), 'utf8'),
+  readFile(new URL('../scripts/patch-android-native-decoder.mjs', import.meta.url), 'utf8')
+]);
+
+test('native camera stage is moved out of the scrolling app layout', () => {
+  assert.match(main, /function moveCameraStageToOverlay\(\)/);
+  assert.match(main, /document\.body\.append\(stage\)/);
+  assert.match(main, /function restoreCameraStageToPanel\(\)/);
+  assert.match(main, /placeholder\.parentNode\.insertBefore\(stage, placeholder\)/);
+  assert.match(main, /moveCameraStageToOverlay\(\);[\s\S]*?native-camera-active/);
+});
+
+test('native camera uses the full viewport and hides the scrolling app controls', () => {
+  assert.match(styles, /body\.native-camera-active > #cameraStage\s*\{[^}]*position:\s*fixed[^}]*inset:\s*0[^}]*width:\s*100vw[^}]*height:\s*100dvh/s);
+  assert.match(styles, /body\.native-camera-active > \.app-shell\s*\{[^}]*visibility:\s*hidden/s);
+  assert.match(main, /const frameRect = stage\.getBoundingClientRect\(\)/);
+  assert.match(main, /width:\s*Math\.round\(frameRect\.width\)/);
+  assert.match(main, /height:\s*Math\.round\(frameRect\.height\)/);
+});
+
+test('the full green guide is positioned before the native preview starts', () => {
+  assert.match(main, /let cameraGuideBox = \{ left: 0\.035, top: 0\.075, right: 0\.965, bottom: 0\.84 \}/);
+  const updateIndex = main.indexOf('      updateCameraGuide();');
+  const startIndex = main.indexOf('      await nativeCameraPreview.start({');
+  assert.ok(updateIndex >= 0 && startIndex > updateIndex);
+  assert.match(styles, /body\.native-camera-active #cameraGuide\s*\{[^}]*border:\s*3px solid var\(--green\)/s);
+});
+
+test('the native window remains black behind the transparent camera WebView', () => {
+  assert.match(androidPatch, /new ColorDrawable\(Color\.BLACK\)/);
+  assert.match(androidPatch, /setStatusBarColor\(Color\.BLACK\)/);
+  assert.match(androidPatch, /setNavigationBarColor\(Color\.BLACK\)/);
+});
+
+test('startup sync attempts authentication even when Android reports offline', () => {
+  assert.match(main, /requestPlateSynchronization\(\);\s*$/m);
+  assert.doesNotMatch(database, /if \(!db \|\| !navigator\.onLine\)/);
+  assert.match(database, /const healthResponse = await fetch\(API_URL,\s*\{\s*method: "GET"/);
+  assert.ok(database.indexOf('const healthResponse = await fetch') < database.indexOf('const password = await requestSyncPassword'));
+});
+
+test('live camera photo is saved before OCR starts', () => {
+  assert.match(main, /const imageSaved = await handleFile\(file, sourceFrame\);[\s\S]*?await recognizePlate\(fastReaderCrop, sourceFrame\)/);
+});
+
+test('sync password dialog stays interactive while the full-screen camera hides the app shell', async () => {
+  const html = await readFile(new URL('../index.html', import.meta.url), 'utf8');
+  const dialogPosition = html.indexOf('<dialog id="syncPasswordDialog"');
+  const appShellEnd = html.indexOf('</main>');
+  assert.ok(dialogPosition > appShellEnd, 'password dialog must be a direct body child, outside the hidden app shell');
+  assert.ok(styles.includes(".sync-password-dialog {\n  position: fixed;\n  z-index: 2147483647;\n  pointer-events: auto;"));
+  assert.ok(styles.includes(".sync-password-form input {\n  pointer-events: auto;\n  touch-action: manipulation;"));
+  assert.ok(styles.includes(".sync-password-actions button {\n  pointer-events: auto;\n  touch-action: manipulation;"));
+});
+
+test('full-screen camera keeps manual controls reachable without exposing page controls', async () => {
+  const html = await readFile(new URL('../index.html', import.meta.url), 'utf8');
+  assert.match(html, /id="closeCameraBtn"/);
+  assert.match(main, /closeCameraBtn.*addEventListener\('click'/);
+  assert.match(styles, /body\.native-camera-active \.camera-controls\s*\{[^}]*grid-template-columns:\s*1fr 1fr 1fr/s);
+});
+
+test('completed plate saves always attempt shared synchronization', () => {
+  assert.match(main, /if \(shouldSync\)\s*\{\s*requestPlateSynchronization\(\);/);
+  assert.doesNotMatch(main, /if \(shouldSync && navigator\.onLine\)/);
+});

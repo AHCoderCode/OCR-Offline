@@ -672,6 +672,9 @@ body { background: #050505; }
   color: #ffbf95;
 }
 .sync-password-dialog {
+  position: fixed;
+  z-index: 2147483647;
+  pointer-events: auto;
   width: min(440px, calc(100% - 32px));
   max-width: none;
   padding: 0;
@@ -708,6 +711,11 @@ body { background: #050505; }
   font-weight: 750;
 }
 .sync-password-form input {
+  pointer-events: auto;
+  touch-action: manipulation;
+  -webkit-user-select: text;
+  user-select: text;
+  font-size: 16px;
   width: 100%;
   min-height: 46px;
   padding: 0 13px;
@@ -731,6 +739,8 @@ body { background: #050505; }
   gap: 9px;
 }
 .sync-password-actions button {
+  pointer-events: auto;
+  touch-action: manipulation;
   min-height: 40px;
   padding: 0 15px;
   border: 1px solid #354039;
@@ -748,18 +758,107 @@ body { background: #050505; }
 }
 
 
-/* Keep the original dark interface opaque around the native camera viewport. */
+/* Full-screen native camera: the preview covers the WebView, not a small card. */
 html.native-camera-active,
 body.native-camera-active {
-  background-color: #050505 !important;
+  background: transparent !important;
   overflow: hidden !important;
   overscroll-behavior: none !important;
 }
-body.native-camera-active #cameraFrame,
-body.native-camera-active .camera-frame {
+
+body.native-camera-active > .app-shell {
+  visibility: hidden !important;
+  pointer-events: none !important;
+}
+
+body.native-camera-active > #cameraStage {
+  display: grid !important;
+  position: fixed !important;
+  inset: 0 !important;
+  z-index: 2147483000 !important;
+  width: 100vw !important;
+  height: 100vh !important;
+  height: 100dvh !important;
+  min-height: 0 !important;
+  max-height: none !important;
+  margin: 0 !important;
+  padding:
+    calc(env(safe-area-inset-top, 0px) + 12px)
+    14px
+    calc(env(safe-area-inset-bottom, 0px) + 14px) !important;
+  grid-template-columns: minmax(0, 1fr) !important;
+  grid-template-rows: minmax(0, 1fr) auto auto !important;
+  gap: 10px !important;
+  overflow: hidden !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  visibility: visible !important;
+  pointer-events: auto !important;
+}
+
+body.native-camera-active #cameraFrame {
+  position: absolute !important;
+  inset: 0 !important;
+  z-index: 0 !important;
+  width: 100% !important;
+  height: 100% !important;
+  min-height: 0 !important;
+  max-height: none !important;
+  aspect-ratio: auto !important;
+  margin: 0 !important;
+  border: 0 !important;
+  border-radius: 0 !important;
   background: transparent !important;
 }
-body.native-camera-active .panel {
-  animation: none !important;
-  transform: none !important;
+
+body.native-camera-active #cameraVideo {
+  display: none !important;
 }
+
+body.native-camera-active #cameraGuide {
+  z-index: 1 !important;
+  border: 3px solid var(--green) !important;
+  border-radius: 16px !important;
+  background: transparent !important;
+  box-shadow:
+    inset 0 0 0 1px rgba(41, 217, 120, .32),
+    0 0 16px rgba(41, 217, 120, .16) !important;
+  pointer-events: none !important;
+}
+
+body.native-camera-active .camera-hint {
+  grid-row: 2 !important;
+  z-index: 2 !important;
+  margin: 0 !important;
+  padding: 10px 12px !important;
+  border: 1px solid rgba(255, 255, 255, .14) !important;
+  border-radius: 12px !important;
+  background: rgba(4, 7, 5, .78) !important;
+  color: #eef6f0 !important;
+  font-size: 12px !important;
+  text-shadow: 0 1px 3px #000;
+  backdrop-filter: blur(8px);
+}
+
+body.native-camera-active .camera-controls {
+  grid-row: 3 !important;
+  z-index: 2 !important;
+  grid-template-columns: 1fr 1fr 1fr !important;
+  gap: 8px !important;
+}
+
+body.native-camera-active .camera-control,
+body.native-camera-active .camera-capture {
+  min-height: 50px !important;
+  border-radius: 12px !important;
+  font-size: 13px !important;
+}
+
+body.native-camera-active .camera-handle {
+  pointer-events: auto !important;
+  width: 30px !important;
+  height: 30px !important;
+}
+body.native-camera-active .camera-handle::before { width: 30px !important; }
+body.native-camera-active .camera-handle::after { height: 30px !important; }

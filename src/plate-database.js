@@ -160,12 +160,22 @@ async function requestSyncPassword(previousError = "") {
 }
 
 async function authenticate() {
-  if (!navigator.onLine) {
-    throw new Error("This phone is offline. Local plate saving is still available.");
-  }
-
   if (!API_URL) {
     throw new Error("Shared database sync is not configured in this APK build.");
+  }
+
+  const healthResponse = await fetch(API_URL, {
+    method: "GET",
+    cache: "no-store"
+  });
+
+  if (!healthResponse.ok) {
+    throw new Error("The shared database is not reachable yet (HTTP " + healthResponse.status + ").");
+  }
+
+  const health = await healthResponse.json();
+  if (health.status !== "online") {
+    throw new Error("The shared database is not ready to accept this phone.");
   }
 
   let lastError = "";
@@ -341,7 +351,7 @@ async function getLastSyncId(db) {
 async function performSynchronization() {
   const db = await getDatabase();
 
-  if (!db || !navigator.onLine) {
+  if (!db) {
     return { synchronized: false, uploaded: 0, downloaded: 0 };
   }
 
