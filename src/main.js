@@ -35,6 +35,7 @@ let cameraTrack = null;
 let nativeCameraPreview = null;
 let nativeCameraActive = false;
 let nativeCameraScrollLock = null;
+let cameraStagePlaceholder = null;
 let torchEnabled = false;
 let autoRecognitionEnabled = false;
 let autoDetectionBusy = false;
@@ -44,7 +45,7 @@ let autoPreviousStreak = 0;
 let autoDetectionFailures = 0;
 let autoCaptureClaimed = false;
 let autoFrameCanvas = null;
-let cameraGuideBox = { left: 0.07, top: 0.35, right: 0.93, bottom: 0.65 };
+let cameraGuideBox = { left: 0.035, top: 0.075, right: 0.965, bottom: 0.84 };
 let cameraGuideDrag = null;
 
 function showToast(message) {
@@ -314,32 +315,50 @@ function isLiveCameraActive() {
   return Boolean(cameraStream || nativeCameraActive);
 }
 
+function moveCameraStageToOverlay() {
+  const stage = $('cameraStage');
+  if (!stage) throw new Error('The live camera view is unavailable.');
+
+  if (!cameraStagePlaceholder) {
+    cameraStagePlaceholder = document.createComment('camera-stage-placeholder');
+    stage.parentNode.insertBefore(cameraStagePlaceholder, stage);
+  }
+
+  if (stage.parentNode !== document.body) {
+    document.body.append(stage);
+  }
+}
+
+function restoreCameraStageToPanel() {
+  const stage = $('cameraStage');
+  const placeholder = cameraStagePlaceholder;
+  if (!stage || !placeholder) return;
+
+  if (placeholder.parentNode) {
+    placeholder.parentNode.insertBefore(stage, placeholder);
+    placeholder.remove();
+  }
+  cameraStagePlaceholder = null;
+}
+
 function lockNativeCameraPage() {
   if (nativeCameraScrollLock) return;
 
   const html = document.documentElement;
   const body = document.body;
-  const scrollX = window.scrollX;
-  const scrollY = window.scrollY;
 
   nativeCameraScrollLock = {
-    scrollX,
-    scrollY,
+    scrollX: window.scrollX,
+    scrollY: window.scrollY,
     htmlOverflow: html.style.overflow,
-    bodyPosition: body.style.position,
-    bodyTop: body.style.top,
-    bodyLeft: body.style.left,
-    bodyWidth: body.style.width,
     bodyOverflow: body.style.overflow,
+    htmlOverscrollBehavior: html.style.overscrollBehavior,
     bodyOverscrollBehavior: body.style.overscrollBehavior
   };
 
   html.style.overflow = 'hidden';
-  body.style.position = 'fixed';
-  body.style.top = '-' + scrollY + 'px';
-  body.style.left = '-' + scrollX + 'px';
-  body.style.width = '100%';
   body.style.overflow = 'hidden';
+  html.style.overscrollBehavior = 'none';
   body.style.overscrollBehavior = 'none';
 }
 
@@ -352,11 +371,8 @@ function unlockNativeCameraPage() {
   const body = document.body;
 
   html.style.overflow = saved.htmlOverflow;
-  body.style.position = saved.bodyPosition;
-  body.style.top = saved.bodyTop;
-  body.style.left = saved.bodyLeft;
-  body.style.width = saved.bodyWidth;
   body.style.overflow = saved.bodyOverflow;
+  html.style.overscrollBehavior = saved.htmlOverscrollBehavior;
   body.style.overscrollBehavior = saved.bodyOverscrollBehavior;
 
   window.scrollTo(saved.scrollX, saved.scrollY);
@@ -399,6 +415,7 @@ async function stopLiveCamera() {
 
   const stage = $('cameraStage');
   if (stage) stage.classList.add('hidden');
+  restoreCameraStageToPanel();
 
   const flash = $('flashBtn');
   if (flash) {
@@ -441,16 +458,17 @@ async function openLiveCamera() {
       const cameraModule = await import('@capacitor-community/camera-preview');
       nativeCameraPreview = cameraModule.CameraPreview;
       video.classList.add('hidden');
+      moveCameraStageToOverlay();
 
       document.documentElement.classList.add('native-camera-active');
       document.body.classList.add('native-camera-active');
-      $('uploadPanel')?.classList.add('native-camera-active');
       lockNativeCameraPage();
 
+      updateCameraGuide();
       await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-      const frameRect = $('cameraFrame').getBoundingClientRect();
-      if (frameRect.width < 80 || frameRect.height < 80) {
-        throw new Error('The camera preview area is not ready yet.');
+      const frameRect = stage.getBoundingClientRect();
+      if (frameRect.width < 160 || frameRect.height < 240) {
+        throw new Error('The full-screen camera area is not ready yet.');
       }
 
       nativeCameraActive = true;
@@ -492,6 +510,7 @@ async function openLiveCamera() {
       video.srcObject = cameraStream;
       await video.play();
       updateCameraFrameLayout();
+      updateCameraGuide();
 
       cameraTrack = cameraStream.getVideoTracks()[0] || null;
       let capabilities = {};
@@ -1073,8 +1092,6 @@ async function saveFinalResultsToDatabase(runToken, shouldSync = true) {
 }
 
 function requestPlateSynchronization() {
-  if (!navigator.onLine) return;
-
   Promise.resolve(plateDatabaseReady)
     .then(() => syncAllPlates())
     .then((result) => {
@@ -1236,7 +1253,7 @@ document.addEventListener('visibilitychange', () => {
 restoreSavedSession();
 startModelWarmup();
 
-if (navigator.onLine) requestPlateSynchronization();
+requestPlateSynchronization();
 
 window.addEventListener('beforeunload', () => {
   stopLiveCamera();
