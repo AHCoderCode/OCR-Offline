@@ -190,12 +190,15 @@ async function drawPreview(plates = []) {
   }
 }
 async function persistCurrentState() {
-  if (!selectedFile) return;
+  if (!selectedFile) return false;
   try {
     const { saveBrowserState } = await import('./anpr/browser-engine.js');
-    await saveBrowserState(selectedFile, lastResults);
+    const saved = await saveBrowserState(selectedFile, lastResults);
+    if (!saved) throw new Error('The local image storage is unavailable.');
+    return true;
   } catch (error) {
     console.warn('Could not save the current browser session:', error);
+    return false;
   }
 }
 
@@ -847,7 +850,13 @@ async function captureLivePhoto(
   }
 
   const file = new File([blob], 'live-capture-' + Date.now() + '.jpg', { type: 'image/jpeg' });
-  await handleFile(file, sourceFrame);
+  const imageSaved = await handleFile(file, sourceFrame);
+  if (!imageSaved) {
+    showStatus('The captured image could not be saved on this device. OCR was not started.', 'error');
+    showToast('Image could not be saved');
+    return;
+  }
+
   showToast(autoCapture
     ? 'Image saved. Camera closed. Reading the detected plate…'
     : 'Image saved. Camera closed. Scanning…');
