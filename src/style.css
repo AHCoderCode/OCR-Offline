@@ -672,6 +672,9 @@ body { background: #050505; }
   color: #ffbf95;
 }
 .sync-password-dialog {
+  position: fixed;
+  z-index: 2147483647;
+  pointer-events: auto;
   width: min(440px, calc(100% - 32px));
   max-width: none;
   padding: 0;
@@ -708,6 +711,11 @@ body { background: #050505; }
   font-weight: 750;
 }
 .sync-password-form input {
+  pointer-events: auto;
+  touch-action: manipulation;
+  -webkit-user-select: text;
+  user-select: text;
+  font-size: 16px;
   width: 100%;
   min-height: 46px;
   padding: 0 13px;
@@ -731,6 +739,8 @@ body { background: #050505; }
   gap: 9px;
 }
 .sync-password-actions button {
+  pointer-events: auto;
+  touch-action: manipulation;
   min-height: 40px;
   padding: 0 15px;
   border: 1px solid #354039;
