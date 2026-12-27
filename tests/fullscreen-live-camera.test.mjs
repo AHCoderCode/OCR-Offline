@@ -84,6 +84,11 @@ test('camera is released when the app leaves the foreground', () => {
 });
 
 test('camera is released when the app leaves the foreground', () => {
+  assert.ok(main.includes("document.hidden && isLiveCameraActive()"));
+  assert.ok(main.includes("stopLiveCamera().catch("));
+});
+
+test('camera is released when the app leaves the foreground', () => {
   assert.match(main, /document\\.addEventListener\\('visibilitychange',[\\s\\S]*?document\\.hidden && isLiveCameraActive\\(\\)[\\s\\S]*?stopLiveCamera\\(\\)/);
 });
 
