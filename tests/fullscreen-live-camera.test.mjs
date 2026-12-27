@@ -46,8 +46,12 @@ test('startup sync attempts authentication even when Android reports offline', (
   assert.ok(database.indexOf('const healthResponse = await fetch') < database.indexOf('const password = await requestSyncPassword'));
 });
 
-test('live camera photo is saved before OCR starts', () => {
-  assert.match(main, /const imageSaved = await handleFile\(file, sourceFrame\);[\s\S]*?await recognizePlate\(fastReaderCrop, sourceFrame\)/);
+test('live camera saves a full-resolution still and uses the same full-image OCR path as manual scans', () => {
+  assert.match(main, /nativeCameraPreview\\.capture\\(\\{ quality: 98 \\}\\)/);
+  assert.match(main, /const imageSaved = await handleFile\\(file\\);[\\s\\S]*?await recognizePlate\\(\\)/);
+  assert.doesNotMatch(main, /readDetectedPlateCrop/);
+  assert.match(main, /detectBrowserPlateCandidates\\(rawFrame, \\(\\) => \\{\\}, 0\\.32\\)/);
+  assert.match(main, /const maxSide = 1600/);
 });
 
 test('sync password dialog stays interactive while the full-screen camera hides the app shell', async () => {
@@ -65,6 +69,15 @@ test('full-screen camera keeps manual controls reachable without exposing page c
   assert.match(html, /id="closeCameraBtn"/);
   assert.match(main, /closeCameraBtn.*addEventListener\('click'/);
   assert.match(styles, /body\.native-camera-active \.camera-controls\s*\{[^}]*grid-template-columns:\s*1fr 1fr 1fr/s);
+});
+
+test('native camera cleanup always calls stop and clears the plugin reference', () => {
+  assert.match(main, /if \\(nativeCameraPreview\\) \\{[\\s\\S]*?await preview\\.stop\\(\\);[\\s\\S]*?nativeCameraPreview = null;/);
+  assert.match(main, /cameraStartupInProgress/);
+});
+
+test('camera is released when the app leaves the foreground', () => {
+  assert.match(main, /document\\.addEventListener\\('visibilitychange',[\\s\\S]*?document\\.hidden && isLiveCameraActive\\(\\)[\\s\\S]*?stopLiveCamera\\(\\)/);
 });
 
 test('completed plate saves always attempt shared synchronization', () => {
