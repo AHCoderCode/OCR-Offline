@@ -49,3 +49,10 @@ test('startup sync attempts authentication even when Android reports offline', (
 test('live camera photo is saved before OCR starts', () => {
   assert.match(main, /const imageSaved = await handleFile\(file, sourceFrame\);[\s\S]*?await recognizePlate\(fastReaderCrop, sourceFrame\)/);
 });
+
+test('full-screen camera keeps manual controls reachable without exposing page controls', async () => {
+  const html = await readFile(new URL('../index.html', import.meta.url), 'utf8');
+  assert.match(html, /id="closeCameraBtn"/);
+  assert.match(main, /closeCameraBtn.*addEventListener\('click'/);
+  assert.match(styles, /body\.native-camera-active \.camera-controls\s*\{[^}]*grid-template-columns:\s*1fr 1fr 1fr/s);
+});
