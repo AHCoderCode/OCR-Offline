@@ -762,3 +762,23 @@ body.native-camera-active .upload-panel.native-camera-active {
   background: var(--green);
   color: #041008;
 }
+
+
+/* Native Android camera-preview layering: only the camera window stays transparent. */
+body.native-camera-active .app-shell {
+  background: transparent !important;
+}
+body.native-camera-active .upload-panel.native-camera-active,
+body.native-camera-active .upload-panel.native-camera-active .camera-stage,
+body.native-camera-active #cameraFrame,
+body.native-camera-active .camera-frame {
+  background: transparent !important;
+}
+body.native-camera-active .upload-panel.native-camera-active {
+  border-color: transparent !important;
+  box-shadow: none !important;
+}
+body.native-camera-active .panel {
+  animation: none !important;
+  transform: none !important;
+}
