@@ -3,7 +3,7 @@ import { Capacitor, registerPlugin } from '@capacitor/core';
 
 const NativeImageDecoder = registerPlugin('NativeImageDecoder');
 import { parse as parseYaml } from 'yaml';
-import { aggregatePlateReadings, needsPlateRecovery } from './recognition-quality.js';
+import { aggregatePlateReadings, calibrateLiveReadingConsensus, needsPlateRecovery, normalizePlateReading } from './recognition-quality.js';
 import { estimateTextSkewDegrees, estimatePlateSurfaceGeometry } from './image-geometry.js';
 import { decodePlateCandidates } from './sequence-decoder.js';
 import {
@@ -1040,28 +1040,41 @@ function mergePasses(first, second) {
   return merged.sort((a, b) => a.box.y1 - b.box.y1 || a.box.x1 - b.box.x1);
 }
 
-async function readPlateRobust(crop, config, onStatus, validateAlignment = false) {
+async function readPlateRobust(
+  crop,
+  config,
+  onStatus,
+  validateAlignment = false,
+  requireLiveAgreement = false
+) {
   const readings = [await readPlate(crop, config, onStatus)];
   const first = readings[0];
-  const normalized = String(first.text || '').replace(/[^A-Z0-9]/gi, '');
+  const normalized = normalizePlateReading(first.text);
   const initialScore = Number(first.character_score) || 0;
 
-  if (normalized.length < 6 || initialScore < 0.78) {
-    onStatus?.('Checking a second plate image view…');
-    readings.push(await readPlate(enhancedCanvas(crop), config, onStatus));
-    if (validateAlignment && initialScore < 0.68) {
+  if (requireLiveAgreement || normalized.length < 6 || initialScore < 0.78) {
+    onStatus?.('Checking another camera-image view…');
+    const enhancedReading = await readPlate(enhancedCanvas(crop), config, onStatus);
+    readings.push(enhancedReading);
+
+    const viewsDisagree =
+      normalizePlateReading(enhancedReading.text) !== normalizePlateReading(first.text);
+    if (
+      (validateAlignment && initialScore < 0.68) ||
+      (requireLiveAgreement && viewsDisagree)
+    ) {
       readings.push(await readPlate(sharpenedCanvas(crop), config, onStatus));
     }
   }
 
   let provisional = aggregatePlateReadings(readings);
-  const provisionalText = String(provisional.text || '').replace(/[^A-Z0-9]/gi, '');
+  const provisionalText = normalizePlateReading(provisional.text);
   if (
     provisionalText.length < 5 ||
     provisionalText.length > 7 && provisional.character_score < 0.78 ||
     provisional.character_score !== null && provisional.character_score < 0.68
   ) {
-    onStatus?.('Checking a locally thresholded plate image…');
+    onStatus?.('Checking a locally balanced plate image…');
     readings.push(await readPlate(adaptiveThresholdCanvas(crop), config, onStatus));
     provisional = aggregatePlateReadings(readings);
   }
@@ -1069,17 +1082,23 @@ async function readPlateRobust(crop, config, onStatus, validateAlignment = false
   if (needsPlateRecovery(provisional)) {
     const skewDegrees = estimateTextSkewDegrees(pixelsOf(crop).data, crop.width, crop.height);
     if (Math.abs(skewDegrees) >= 3.5) {
-      onStatus?.('Trying rotation recovery for an uncertain plate…');
+      onStatus?.('Trying alignment recovery for an uncertain plate…');
       readings.push(await readPlate(deskewLabelCrop(crop, -skewDegrees), config, onStatus));
     }
   }
+
   const candidateReadings = readings.flatMap((reading) =>
     Array.isArray(reading.candidate_texts) && reading.candidate_texts.length
       ? reading.candidate_texts.slice(0, 10)
       : [reading]
   );
+  const aggregate = aggregatePlateReadings(candidateReadings);
+  const calibrated = requireLiveAgreement
+    ? calibrateLiveReadingConsensus(readings, aggregate)
+    : aggregate;
+
   return {
-    ...aggregatePlateReadings(candidateReadings),
+    ...calibrated,
     candidate_texts: candidateReadings
   };
 }
@@ -1197,12 +1216,21 @@ async function runRecognitionPass(image, config, onStatus, onPlateResult = () =>
   return results;
 }
 
-export async function detectBrowserPlateCandidates(image, onStatus = () => {}) {
+export async function prepareLiveDetectionFrame(image) {
+  if (!image || !Number.isFinite(image.width) || !Number.isFinite(image.height) ||
+      image.width < 64 || image.height < 32) {
+    return image;
+  }
+  return enhancedCanvas(image);
+}
+
+export async function detectBrowserPlateCandidates(image, onStatus = () => {}, threshold = 0.42) {
   if (!image || !Number.isFinite(image.width) || !Number.isFinite(image.height) ||
       image.width < 64 || image.height < 32) {
     return [];
   }
-  const detections = await detectPlatesSingle(image, onStatus, 0.42);
+  const safeThreshold = Math.max(0.25, Math.min(0.85, Number(threshold) || 0.42));
+  const detections = await detectPlatesSingle(image, onStatus, safeThreshold);
   return suppressDuplicateDetections(detections);
 }
 
@@ -1217,7 +1245,7 @@ export async function readDetectedPlateCrop(image, onStatus = () => {}) {
 
   onStatus('Reading the detected plate crop…');
   const config = await loadPlateConfig(onStatus);
-  const reading = await readPlateRobust(image, config, onStatus);
+  const reading = await readPlateRobust(image, config, onStatus, false, true);
   const normalized = String(reading.text || '').replace(/[^A-Z0-9]/gi, '');
   const plates = normalized.length >= 4
     ? [{

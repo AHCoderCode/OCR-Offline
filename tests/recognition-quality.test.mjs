@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   aggregatePlateReadings,
+  calibrateLiveReadingConsensus,
   needsPlateRecovery,
   normalizePlateReading
 } from '../src/anpr/recognition-quality.js';
@@ -87,4 +88,42 @@ test('skips recovery for a complete plate with a strong model score', () => {
 
 test('requests recovery when a complete-looking plate has a weak model score', () => {
   assert.equal(needsPlateRecovery({ text: 'N44HPG', character_score: 0.60 }), true);
+});
+
+
+test('keeps a live-camera score only when independent image views agree', () => {
+  const readings = [
+    { text: 'BWC553', character_score: 0.96 },
+    { text: 'BWC553', character_score: 0.93 }
+  ];
+  const aggregate = aggregatePlateReadings(readings);
+  const calibrated = calibrateLiveReadingConsensus(readings, aggregate);
+
+  assert.equal(calibrated.text, 'BWC553');
+  assert.equal(calibrated.character_score, aggregate.character_score);
+  assert.equal(calibrated.live_read_consensus, 1);
+});
+
+test('reduces a high live-camera score when image views disagree', () => {
+  const readings = [
+    { text: 'BWC553', character_score: 0.99 },
+    { text: 'BWC553', character_score: 0.98 },
+    { text: 'BWC558', character_score: 0.97 }
+  ];
+  const aggregate = aggregatePlateReadings(readings);
+  const calibrated = calibrateLiveReadingConsensus(readings, aggregate);
+
+  assert.equal(calibrated.text, 'BWC553');
+  assert.ok(calibrated.character_score <= 0.72);
+  assert.equal(calibrated.raw_character_score, aggregate.character_score);
+  assert.ok(Math.abs(calibrated.live_read_consensus - 2 / 3) < 1e-10);
+});
+
+test('does not present a single high live-camera reading as confirmed', () => {
+  const readings = [{ text: 'BWC553', character_score: 0.99 }];
+  const aggregate = aggregatePlateReadings(readings);
+  const calibrated = calibrateLiveReadingConsensus(readings, aggregate);
+
+  assert.ok(calibrated.character_score <= 0.52);
+  assert.equal(calibrated.live_read_consensus, 1);
 });

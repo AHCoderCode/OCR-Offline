@@ -20,7 +20,8 @@
     "yaml": "^2.8.1",
     "@capacitor-community/sqlite": "8.1.1",
     "capacitor-secure-storage-plugin": "0.14.2",
-    "mysql2": "^3.14.0"
+    "mysql2": "^3.14.0",
+    "@capacitor-community/camera-preview": "^8.0.2"
   },
   "devDependencies": {
     "@capacitor/cli": "^8.0.0",

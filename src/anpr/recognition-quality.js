@@ -81,3 +81,48 @@ export function aggregatePlateReadings(readings) {
     alternative_texts: ranked.slice(1, 5).map((item) => item.text)
   };
 }
+
+
+export function calibrateLiveReadingConsensus(readings, aggregate) {
+  const attempts = Array.isArray(readings) ? readings : [];
+  const selected = normalizePlateReading(aggregate?.text);
+  if (!selected || attempts.length === 0) {
+    const rawScore = Number(aggregate?.character_score);
+    return {
+      ...aggregate,
+      character_score: null,
+      raw_character_score: Number.isFinite(rawScore) ? rawScore : null,
+      live_read_consensus: 0
+    };
+  }
+
+  const matches = attempts.filter((reading) => {
+    const views = Array.isArray(reading?.candidate_texts)
+      ? reading.candidate_texts.slice(0, 5)
+      : [reading];
+    return views.some((view) => normalizePlateReading(view?.text) === selected);
+  }).length;
+  const consensus = matches / attempts.length;
+  const rawScore = Number(aggregate?.character_score);
+  const safeScore = Number.isFinite(rawScore)
+    ? Math.max(0, Math.min(1, rawScore))
+    : null;
+
+  let maximumScore = 0.42;
+  if (matches >= 2 && consensus >= 0.99) {
+    maximumScore = 1;
+  } else if (matches >= 2 && consensus >= 0.66) {
+    maximumScore = 0.72;
+  } else if (matches >= 2 && consensus >= 0.5) {
+    maximumScore = 0.62;
+  } else if (matches === 1 && attempts.length <= 2) {
+    maximumScore = 0.52;
+  }
+
+  return {
+    ...aggregate,
+    raw_character_score: safeScore,
+    character_score: safeScore === null ? null : Math.min(safeScore, maximumScore),
+    live_read_consensus: consensus
+  };
+}
