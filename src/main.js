@@ -617,7 +617,7 @@ async function canvasFromBase64Image(value) {
 
 async function captureCameraFrameSample() {
   if (nativeCameraActive && nativeCameraPreview) {
-    const sample = await nativeCameraPreview.captureSample({ quality: 98 });
+    const sample = await nativeCameraPreview.captureSample({ quality: 88 });
     return canvasFromBase64Image(sample?.value);
   }
 
