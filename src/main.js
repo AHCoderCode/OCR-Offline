@@ -54,6 +54,9 @@ let cameraStartupInProgress = false;
 let cameraGeneration = 0;
 let cameraStopPromise = null;
 let liveCaptureInProgress = false;
+let autoRecoveryActive = false;
+let autoRecoveryRegionIndex = 0;
+let autoRecoveryMisses = 0;
 let cameraGuideBox = { left: 0.035, top: 0.075, right: 0.965, bottom: 0.84 };
 let cameraGuideDrag = null;
 
@@ -314,6 +317,9 @@ function stopAutoRecognition() {
   autoRecognitionEnabled = false;
   autoPreviousBox = null;
   autoPreviousStreak = 0;
+  autoRecoveryActive = false;
+  autoRecoveryRegionIndex = 0;
+  autoRecoveryMisses = 0;
   if (autoDetectionTimer !== null) {
     window.clearTimeout(autoDetectionTimer);
     autoDetectionTimer = null;
@@ -754,8 +760,12 @@ async function scanAutoRecognitionFrame() {
       } = await import('./anpr/browser-engine.js');
       autoDetectionFrames += 1;
       let candidates;
-      if (shouldRunLiveRecovery(autoDetectionFrames)) {
-        const recoveryIndex = Math.floor(autoDetectionFrames / LIVE_CAMERA_RECOVERY_INTERVAL) % 4;
+      let recoveryIndex = null;
+      const useRecoveryScan = autoRecoveryActive || shouldRunLiveRecovery(autoDetectionFrames);
+      if (useRecoveryScan) {
+        recoveryIndex = autoRecoveryActive
+          ? autoRecoveryRegionIndex
+          : Math.floor(autoDetectionFrames / LIVE_CAMERA_RECOVERY_INTERVAL) % 4;
         candidates = await detectLiveBrowserPlateCandidates(rawFrame, recoveryIndex, () => {});
       } else {
         candidates = await detectBrowserPlateCandidates(
@@ -780,6 +790,11 @@ async function scanAutoRecognitionFrame() {
       if (!autoRecognitionEnabled || !isLiveCameraActive()) return;
 
       if (candidate) {
+        autoRecoveryMisses = 0;
+        if (candidate.candidate_source === 'live-recovery-tile' && recoveryIndex !== null) {
+          autoRecoveryActive = true;
+          autoRecoveryRegionIndex = recoveryIndex;
+        }
         if (autoPreviousBox && cameraBoxOverlap(autoPreviousBox, candidate.box) >= 0.30) {
           autoPreviousStreak += 1;
         } else {
@@ -801,8 +816,18 @@ async function scanAutoRecognitionFrame() {
 
         showStatus('Plate found. Confirming it…');
       } else {
-        autoPreviousBox = null;
-        autoPreviousStreak = 0;
+        if (autoRecoveryActive) {
+          autoRecoveryMisses += 1;
+          if (autoRecoveryMisses >= 2) {
+            autoRecoveryActive = false;
+            autoRecoveryMisses = 0;
+            autoPreviousBox = null;
+            autoPreviousStreak = 0;
+          }
+        } else {
+          autoPreviousBox = null;
+          autoPreviousStreak = 0;
+        }
         showStatus('Looking for a number plate…');
       }
     }
@@ -830,6 +855,9 @@ function startAutoRecognition() {
   autoDetectionFrames = 0;
   autoPreviousBox = null;
   autoPreviousStreak = 0;
+  autoRecoveryActive = false;
+  autoRecoveryRegionIndex = 0;
+  autoRecoveryMisses = 0;
   showStatus('Live camera is ready. Searching for a plate…', 'success');
   scanAutoRecognitionFrame();
 }
