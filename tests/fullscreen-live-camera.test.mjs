@@ -27,8 +27,11 @@ test('native camera uses the full viewport and hides the scrolling app controls'
 
 test('the full green guide is positioned before the native preview starts', () => {
   assert.match(main, /let cameraGuideBox = \{ left: 0\.035, top: 0\.075, right: 0\.965, bottom: 0\.84 \}/);
-  const updateIndex = main.indexOf('      updateCameraGuide();');
-  const startIndex = main.indexOf('      await nativeCameraPreview.start({');
+  const openStart = main.indexOf('async function openLiveCamera()');
+  const openEnd = main.indexOf('function cameraBoxOverlap', openStart);
+  const openCamera = main.slice(openStart, openEnd);
+  const updateIndex = openCamera.indexOf('updateCameraGuide();');
+  const startIndex = openCamera.indexOf('await preview.start({');
   assert.ok(updateIndex >= 0 && startIndex > updateIndex);
   assert.match(styles, /body\.native-camera-active #cameraGuide\s*\{[^}]*border:\s*3px solid var\(--green\)/s);
 });
@@ -46,13 +49,45 @@ test('startup sync attempts authentication even when Android reports offline', (
   assert.ok(database.indexOf('const healthResponse = await fetch') < database.indexOf('const password = await requestSyncPassword'));
 });
 
-test('live camera saves a full-resolution still and uses the same full-image OCR path as manual scans', () => {
+test('live camera uses multi-scale plate detection and the existing full-image OCR path', () => {
   assert.ok(main.includes("nativeCameraPreview.capture({ quality: 98 })"));
   assert.ok(main.includes("const imageSaved = await handleFile(file);"));
   assert.ok(main.includes("await recognizePlate();"));
   assert.doesNotMatch(main, /readDetectedPlateCrop/);
-  assert.ok(main.includes("detectBrowserPlateCandidates(rawFrame, () => {}, 0.32)"));
+  assert.ok(main.includes("detectLiveBrowserPlateCandidates(rawFrame"));
+  assert.ok(main.includes("shouldRunLiveRecovery(autoDetectionFrames)"));
   assert.ok(main.includes("const maxSide = 1600"));
+});
+
+test('native capture retries full-resolution photos instead of silently using a preview frame', () => {
+  const start = main.indexOf('async function captureCameraStill');
+  const end = main.indexOf('function drawAutoRecognitionFrame', start);
+  const captureStill = main.slice(start, end);
+  const nativeStart = captureStill.indexOf('if (isNativeAndroid) {');
+  const browserStart = captureStill.indexOf('if (fallbackFrame?.width', nativeStart);
+  const nativeCapture = captureStill.slice(nativeStart, browserStart);
+  assert.match(nativeCapture, /for \(let attempt = 0; attempt < 2; attempt \+= 1\)/);
+  assert.match(nativeCapture, /Full-resolution capture failed/);
+  assert.doesNotMatch(nativeCapture, /fallbackFrame|captureCameraFrameSample/);
+  assert.match(captureStill, /return fallbackFrame/);
+});
+
+test('a plate found in a recovery tile keeps the same tile active for confirmation frames', () => {
+  assert.match(main, /let autoRecoveryActive = false/);
+  assert.match(main, /let autoRecoveryRegionIndex = 0/);
+  assert.match(main, /const useRecoveryScan = autoRecoveryActive \|\| shouldRunLiveRecovery\(autoDetectionFrames\)/);
+  assert.match(main, /autoRecoveryActive\s*\?\s*autoRecoveryRegionIndex/);
+  assert.match(main, /candidate\.candidate_source === 'live-recovery-tile'/);
+  assert.match(main, /if \(autoRecoveryMisses >= 2\)/);
+});
+
+test('camera start and stop operations are serialized against stale startup results', () => {
+  assert.match(main, /let cameraGeneration = 0/);
+  assert.match(main, /let cameraStopPromise = null/);
+  assert.match(main, /const generation = \+\+cameraGeneration/);
+  assert.match(main, /if \(generation !== cameraGeneration\)/);
+  assert.match(main, /if \(cameraStopPromise\)/);
+  assert.match(main, /await stopLiveCamera\(false\)/);
 });
 
 test('sync password dialog stays interactive while the full-screen camera hides the app shell', async () => {

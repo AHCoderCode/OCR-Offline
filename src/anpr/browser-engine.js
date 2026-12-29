@@ -12,6 +12,11 @@ import {
   shouldScanRegionalRecovery
 } from './detection-geometry.js';
 import { deduplicatePlateResults } from './result-deduplication.js';
+import {
+  LIVE_CAMERA_DETECTION_THRESHOLD,
+  getLiveDetectionRegion,
+  mapLiveDetectionToFrame
+} from './live-capture.js';
 
 const BASE_URL = import.meta.env.BASE_URL || './';
 const localAsset = (path) => new URL(BASE_URL + path, window.location.href).toString();
@@ -1232,6 +1237,50 @@ export async function detectBrowserPlateCandidates(image, onStatus = () => {}, t
   const safeThreshold = Math.max(0.25, Math.min(0.85, Number(threshold) || 0.42));
   const detections = await detectPlatesSingle(image, onStatus, safeThreshold);
   return suppressDuplicateDetections(detections);
+}
+
+export async function detectLiveBrowserPlateCandidates(
+  image,
+  recoveryIndex = 0,
+  onStatus = () => {}
+) {
+  if (!image || !Number.isFinite(image.width) || !Number.isFinite(image.height) ||
+      image.width < 64 || image.height < 32) {
+    return [];
+  }
+
+  const fullFrame = await detectPlatesSingle(
+    image,
+    onStatus,
+    LIVE_CAMERA_DETECTION_THRESHOLD
+  );
+  const region = getLiveDetectionRegion(image.width, image.height, recoveryIndex);
+  if (!region) return suppressDuplicateDetections(fullFrame);
+
+  const tile = cropCanvas(image, region);
+  if (!tile) return suppressDuplicateDetections(fullFrame);
+
+  let tileDetections = await detectPlatesSingle(tile, onStatus, 0.20);
+  if (!tileDetections.length) {
+    const enhancedTile = enhancedCanvas(tile);
+    tileDetections = await detectPlatesSingle(enhancedTile, onStatus, 0.20);
+  }
+
+  const mappedTileDetections = tileDetections
+    .map((candidate) => mapLiveDetectionToFrame(candidate, region))
+    .filter(Boolean);
+
+  const combined = [...fullFrame, ...mappedTileDetections];
+  if (!combined.length) {
+    const enhancedFrame = enhancedCanvas(image);
+    const enhancedDetections = await detectPlatesSingle(enhancedFrame, onStatus, 0.22);
+    combined.push(...enhancedDetections.map((candidate) => ({
+      ...candidate,
+      candidate_source: 'live-enhanced-frame'
+    })));
+  }
+
+  return suppressDuplicateDetections(combined);
 }
 
 export async function readDetectedPlateCrop(image, onStatus = () => {}) {
