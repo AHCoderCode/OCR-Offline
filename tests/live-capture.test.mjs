@@ -126,6 +126,21 @@ test('live OCR accepts a plausible plate supported by independent image views', 
   }), true);
 });
 
+test('a single repeated plate-shaped alternative can replace a non-plate OCR result', () => {
+  const selected = selectLivePlateReading([{
+    text: '53335EJ',
+    character_score: 0.92,
+    live_read_consensus: 0.99,
+    candidate_texts: [
+      { text: 'AFR420', character_score: 0.32 },
+      { text: 'AFR420', character_score: 0.30 }
+    ]
+  }]);
+  assert.equal(selected.text, 'AFR420');
+  assert.equal(selected.live_read_consensus, 0.66);
+  assert.equal(selected.verified, true);
+});
+
 test('candidate selection prefers a valid registration over an invalid OCR string', () => {
   const selected = selectLivePlateReading([
     {
