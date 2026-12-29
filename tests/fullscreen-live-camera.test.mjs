@@ -46,13 +46,32 @@ test('startup sync attempts authentication even when Android reports offline', (
   assert.ok(database.indexOf('const healthResponse = await fetch') < database.indexOf('const password = await requestSyncPassword'));
 });
 
-test('live camera saves a full-resolution still and uses the same full-image OCR path as manual scans', () => {
+test('live camera uses multi-scale plate detection and the existing full-image OCR path', () => {
   assert.ok(main.includes("nativeCameraPreview.capture({ quality: 98 })"));
   assert.ok(main.includes("const imageSaved = await handleFile(file);"));
   assert.ok(main.includes("await recognizePlate();"));
   assert.doesNotMatch(main, /readDetectedPlateCrop/);
-  assert.ok(main.includes("detectBrowserPlateCandidates(rawFrame, () => {}, 0.32)"));
+  assert.ok(main.includes("detectLiveBrowserPlateCandidates(rawFrame"));
+  assert.ok(main.includes("shouldRunLiveRecovery(autoDetectionFrames)"));
   assert.ok(main.includes("const maxSide = 1600"));
+});
+
+test('native capture retries full-resolution photos instead of silently using a preview frame', () => {
+  const start = main.indexOf('async function captureCameraStill');
+  const end = main.indexOf('function drawAutoRecognitionFrame', start);
+  const captureStill = main.slice(start, end);
+  assert.match(captureStill, /for \(let attempt = 0; attempt < 2; attempt \+= 1\)/);
+  assert.match(captureStill, /Full-resolution capture failed/);
+  assert.doesNotMatch(captureStill, /return fallbackFrame/);
+});
+
+test('camera start and stop operations are serialized against stale startup results', () => {
+  assert.match(main, /let cameraGeneration = 0/);
+  assert.match(main, /let cameraStopPromise = null/);
+  assert.match(main, /const generation = \+\+cameraGeneration/);
+  assert.match(main, /if \(generation !== cameraGeneration\)/);
+  assert.match(main, /if \(cameraStopPromise\)/);
+  assert.match(main, /await stopLiveCamera\(false\)/);
 });
 
 test('sync password dialog stays interactive while the full-screen camera hides the app shell', async () => {
