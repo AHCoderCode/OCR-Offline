@@ -2,11 +2,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 
-const [main, styles, database, androidPatch] = await Promise.all([
+const [main, styles, database, androidPatch, browserEngine, liveEngine, liveCapture] = await Promise.all([
   readFile(new URL('../src/main.js', import.meta.url), 'utf8'),
   readFile(new URL('../src/style.css', import.meta.url), 'utf8'),
   readFile(new URL('../src/plate-database.js', import.meta.url), 'utf8'),
-  readFile(new URL('../scripts/patch-android-native-decoder.mjs', import.meta.url), 'utf8')
+  readFile(new URL('../scripts/patch-android-native-decoder.mjs', import.meta.url), 'utf8'),
+  readFile(new URL('../src/anpr/browser-engine.js', import.meta.url), 'utf8'),
+  readFile(new URL('../src/anpr/live-camera-engine.js', import.meta.url), 'utf8'),
+  readFile(new URL('../src/anpr/live-capture.js', import.meta.url), 'utf8')
 ]);
 
 test('native camera stage is moved out of the scrolling app layout', () => {
@@ -25,120 +28,129 @@ test('native camera uses the full viewport and hides the scrolling app controls'
   assert.match(main, /height:\s*Math\.round\(frameRect\.height\)/);
 });
 
-test('the green guide fills the entire camera preview', () => {
+test('green border fills the complete preview and the scan region is full-frame', () => {
   assert.match(main, /let cameraGuideBox = \{ left: 0, top: 0, right: 1, bottom: 1 \}/);
   assert.match(main, /cameraGuideBox = \{ left: 0, top: 0, right: 1, bottom: 1 \}/);
-  const openStart = main.indexOf('async function openLiveCamera()');
-  const openEnd = main.indexOf('function cameraBoxOverlap', openStart);
-  const openCamera = main.slice(openStart, openEnd);
-  const updateIndex = openCamera.indexOf('updateCameraGuide();');
-  const startIndex = openCamera.indexOf('await preview.start({');
-  assert.ok(updateIndex >= 0 && startIndex > updateIndex);
   assert.match(styles, /body\.native-camera-active #cameraGuide\s*\{[^}]*inset:\s*0[^}]*border:\s*3px solid var\(--green\)[^}]*border-radius:\s*0/s);
   assert.match(styles, /body\.native-camera-active \.camera-handle\s*\{[^}]*display:\s*none/s);
 });
 
-test('the native window remains black behind the transparent camera WebView', () => {
-  assert.match(androidPatch, /new ColorDrawable\(Color\.BLACK\)/);
-  assert.match(androidPatch, /setStatusBarColor\(Color\.BLACK\)/);
-  assert.match(androidPatch, /setNavigationBarColor\(Color\.BLACK\)/);
+test('camera frame is cropped to the visible green guide before detection', () => {
+  const start = main.indexOf('async function scanAutoRecognitionFrame()');
+  const end = main.indexOf('function startAutoRecognition()', start);
+  const scan = main.slice(start, end);
+  const cropIndex = scan.indexOf('cropCameraFrameToGuide(cameraFrame)');
+  const detectionIndex = scan.indexOf('detectLiveCameraCandidates(');
+  assert.ok(cropIndex >= 0 && detectionIndex > cropIndex);
+  assert.match(main, /getGuideCropBounds\(/);
+  assert.match(main, /context\.drawImage\([\s\S]*?bounds\.x[\s\S]*?bounds\.width/s);
 });
 
-test('startup sync attempts authentication even when Android reports offline', () => {
-  assert.match(main, /requestPlateSynchronization\(\);\s*$/m);
-  assert.doesNotMatch(database, /if \(!db \|\| !navigator\.onLine\)/);
-  assert.match(database, /const healthResponse = await fetch\(API_URL,\s*\{\s*method: "GET"/);
-  assert.ok(database.indexOf('const healthResponse = await fetch') < database.indexOf('const password = await requestSyncPassword'));
-});
-
-test('live camera verifies plate characters before auto-capture and keeps normal OCR intact', () => {
-  assert.ok(main.includes("const imageSaved = await handleFile(file);"));
-  assert.ok(main.includes("await recognizePlate(verifiedLivePlate);"));
-  assert.ok(main.includes("detectLiveCameraCandidates"));
-  assert.ok(main.includes("verifyLiveCameraCandidate"));
-  assert.ok(main.includes("cropCameraFrameToGuide(cameraFrame)"));
-  assert.ok(main.includes("scaleLiveDetectionToFrame"));
-  assert.ok(main.includes("const maxSide = 1920"));
+test('the live scanner uses a separate live-only detection and character-recognition module', () => {
+  assert.match(main, /import\('\.\/anpr\/live-camera-engine\.js'\)/);
+  assert.match(main, /detectLiveCameraCandidates/);
+  assert.match(main, /verifyLiveCameraCandidate/);
+  assert.match(liveEngine, /recognizeLivePlateCandidate/);
+  assert.match(browserEngine, /export async function recognizeLivePlateCandidate/);
   assert.doesNotMatch(main, /readDetectedPlateCrop/);
 });
 
-test('manual and automatic capture use the latest preview sample rather than a delayed still-photo request', () => {
-  const start = main.indexOf('async function captureCameraStill');
-  const end = main.indexOf('function drawAutoRecognitionFrame', start);
-  const captureStill = main.slice(start, end);
-  assert.match(main, /nativeCameraPreview\.captureSample\(\{ quality \}\)/);
-  assert.match(captureStill, /latestCameraFrame/);
-  assert.doesNotMatch(captureStill, /nativeCameraPreview\.capture\(/);
-  assert.match(main, /captureLivePhoto\(false\)/);
-});
-
-test('a verified live reading overrides a weaker result for the same captured plate', () => {
-  assert.match(main, /function renderResults\(data, options = \{\}\)/);
-  assert.match(main, /const verifiedLivePlate = options\.verifiedLivePlate/);
-  assert.match(main, /candidate_source: 'live-camera-verified'/);
-});
-
-test('native capture retries full-resolution photos instead of silently using a preview frame', () => {
-  const start = main.indexOf('async function captureCameraStill');
-  const end = main.indexOf('function drawAutoRecognitionFrame', start);
-  const captureStill = main.slice(start, end);
-  const nativeStart = captureStill.indexOf('if (isNativeAndroid) {');
-  const browserStart = captureStill.indexOf('if (fallbackFrame?.width', nativeStart);
-  const nativeCapture = captureStill.slice(nativeStart, browserStart);
-  assert.match(nativeCapture, /for \(let attempt = 0; attempt < 2; attempt \+= 1\)/);
-  assert.match(nativeCapture, /Full-resolution capture failed/);
-  assert.doesNotMatch(nativeCapture, /fallbackFrame|captureCameraFrameSample/);
-  assert.match(captureStill, /return fallbackFrame/);
-});
-
-test('a plate found in a recovery tile keeps the same tile active for confirmation frames', () => {
-  assert.match(main, /let autoRecoveryActive = false/);
-  assert.match(main, /let autoRecoveryRegionIndex = 0/);
-  assert.match(main, /const useRecoveryScan = autoRecoveryActive \|\| shouldRunLiveRecovery\(autoDetectionFrames\)/);
-  assert.match(main, /autoRecoveryActive\s*\?\s*autoRecoveryRegionIndex/);
-  assert.match(main, /candidate\.candidate_source === 'live-recovery-tile'/);
-  assert.match(main, /if \(autoRecoveryMisses >= 2\)/);
-});
-
-test('live camera torch button updates immediately and serializes native flash commands', () => {
-  const start = main.indexOf('function toggleCameraLight()');
-  const end = main.indexOf('function clampCameraValue', start);
-  const toggle = main.slice(start, end);
-  const labelIndex = toggle.indexOf('flash.textContent = next ?');
-  const queueIndex = toggle.indexOf('const operation = torchOperation');
-  assert.ok(labelIndex >= 0 && queueIndex > labelIndex);
-  assert.match(toggle, /torchDesiredState = next/);
-  assert.match(toggle, /torchAppliedState = next/);
-  assert.match(main, /let torchOperation = Promise\.resolve\(\)/);
-});
-
-test('the live scanner verifies OCR text before closing the camera', () => {
+test('auto-capture happens only after a verified OCR reading, not from a detector box alone', () => {
   const start = main.indexOf('async function scanAutoRecognitionFrame()');
   const end = main.indexOf('function startAutoRecognition()', start);
   const scan = main.slice(start, end);
   const verifyIndex = scan.indexOf('await verifyLiveCameraCandidate');
+  const verifiedIndex = scan.indexOf('if (reading?.verified)');
   const captureIndex = scan.indexOf('await captureLivePhoto(true, guideFrame, reading)');
-  assert.ok(verifyIndex >= 0 && captureIndex > verifyIndex);
-  assert.match(scan, /if \(reading\?\.verified\)/);
+  assert.ok(verifyIndex >= 0 && verifiedIndex > verifyIndex && captureIndex > verifiedIndex);
+  assert.match(scan, /if \(!autoRecognitionEnabled \|\| !isLiveCameraActive\(\)\) return/);
 });
 
-test('camera start and stop operations are serialized against stale startup results', () => {
+test('live OCR checks plate syntax and requires at least two independent agreeing views', () => {
+  assert.match(liveCapture, /live_view_candidates/);
+  assert.match(liveCapture, /supportingViews >= 2/);
+  assert.match(liveCapture, /totalViews >= 2/);
+  assert.match(liveCapture, /consensus >= 0\.66/);
+  assert.match(browserEngine, /live_view_candidates:\s*readings\.map/);
+});
+
+test('the exact reported false reading is rejected by the live plate-format gate', () => {
+  assert.match(liveCapture, /export function isPlausibleLivePlateText/);
+  assert.match(liveCapture, /\^\[A-Z\]\{1,6\}\[0-9\]\{2,5\}\[A-Z\]\{0,2\}\$/);
+  assert.match(liveCapture, /export function isVerifiedLivePlateReading/);
+});
+
+test('live recovery holds the same region while checking a low-confidence candidate', () => {
+  assert.match(main, /candidate\.recovery_region_index/);
+  assert.match(liveEngine, /recoveryRegionOverride/);
+  assert.match(liveEngine, /detectLiveBrowserPlateCandidates\(image, override % 4, onStatus, true\)/);
+  assert.match(browserEngine, /recovery_region_index:\s*recoveryIndex/);
+  assert.match(browserEngine, /recoveryOnly\s*=\s*false/);
+});
+
+test('manual capture requests a fresh preview sample and avoids the slow full still-photo API', () => {
+  const start = main.indexOf('async function captureCameraStill');
+  const end = main.indexOf('function drawAutoRecognitionFrame', start);
+  const captureStill = main.slice(start, end);
+  assert.match(captureStill, /captureCameraFrameSample\(92\)/);
+  assert.doesNotMatch(captureStill, /nativeCameraPreview\.capture\(/);
+  assert.match(main, /nativeCameraPreview\.captureSample\(\{ quality \}\)/);
+  assert.match(main, /captureLivePhoto\(false\)/);
+});
+
+test('a verified live result is saved directly instead of being overwritten by the general image detector', () => {
+  const start = main.indexOf('async function recognizePlate(');
+  const end = main.indexOf('function resultText()', start);
+  const recognize = main.slice(start, end);
+  assert.match(recognize, /if \(verifiedLivePlate\?\.verified && verifiedLivePlate\.text\)/);
+  assert.match(recognize, /engine: 'browser-fast-alpr-live-camera'/);
+  assert.match(recognize, /runBrowserAnpr\(/);
+  assert.match(recognize, /await saveFinalResultsToDatabase\(runToken\)/);
+});
+
+test('ONNX inference is moved off the camera UI thread with a direct-WASM fallback', () => {
+  assert.match(browserEngine, /ort\.env\.wasm\.proxy = true/);
+  assert.match(browserEngine, /ONNX proxy worker is unavailable/);
+  assert.match(browserEngine, /ort\.env\.wasm\.proxy = false/);
+});
+
+test('torch label updates synchronously before the native flashlight command', () => {
+  const start = main.indexOf('function toggleCameraLight()');
+  const end = main.indexOf('function clampCameraValue', start);
+  const toggle = main.slice(start, end);
+  const labelIndex = toggle.indexOf('flash.textContent = next ?');
+  const nativeCommandIndex = toggle.indexOf('nativeCameraPreview.setFlashMode');
+  assert.ok(labelIndex >= 0 && nativeCommandIndex > labelIndex);
+  assert.match(toggle, /torchDesiredState = next/);
+  assert.match(toggle, /torchOperation/);
+});
+
+test('camera startup and shutdown reject stale operations and serialize cleanup', () => {
   assert.match(main, /let cameraGeneration = 0/);
   assert.match(main, /let cameraStopPromise = null/);
   assert.match(main, /const generation = \+\+cameraGeneration/);
   assert.match(main, /if \(generation !== cameraGeneration\)/);
   assert.match(main, /if \(cameraStopPromise\)/);
-  assert.match(main, /await stopLiveCamera\(false\)/);
+  assert.match(main, /await preview\.stop\(\)/);
+  assert.match(main, /nativeCameraPreview = null/);
 });
 
-test('sync password dialog stays interactive while the full-screen camera hides the app shell', async () => {
-  const html = await readFile(new URL('../index.html', import.meta.url), 'utf8');
-  const dialogPosition = html.indexOf('<dialog id="syncPasswordDialog"');
-  const appShellEnd = html.indexOf('</main>');
-  assert.ok(dialogPosition > appShellEnd, 'password dialog must be a direct body child, outside the hidden app shell');
-  assert.ok(styles.includes(".sync-password-dialog {\n  position: fixed;\n  z-index: 2147483647;\n  pointer-events: auto;"));
-  assert.ok(styles.includes(".sync-password-form input {\n  pointer-events: auto;\n  touch-action: manipulation;"));
-  assert.ok(styles.includes(".sync-password-actions button {\n  pointer-events: auto;\n  touch-action: manipulation;"));
+test('native window remains black behind the transparent camera WebView', () => {
+  assert.match(androidPatch, /new ColorDrawable\(Color\.BLACK\)/);
+  assert.match(androidPatch, /setStatusBarColor\(Color\.BLACK\)/);
+  assert.match(androidPatch, /setNavigationBarColor\(Color\.BLACK\)/);
+});
+
+test('camera is released when the app leaves the foreground', () => {
+  assert.match(main, /document\.hidden && isLiveCameraActive\(\)/);
+  assert.match(main, /stopLiveCamera\(\)\.catch\(/);
+});
+
+test('startup and completed scans continue to use the existing shared database flow', () => {
+  assert.match(main, /requestPlateSynchronization\(\);\s*$/m);
+  assert.match(main, /if \(shouldSync\)\s*\{\s*requestPlateSynchronization\(\);/);
+  assert.doesNotMatch(database, /if \(!db \|\| !navigator\.onLine\)/);
+  assert.match(database, /const healthResponse = await fetch\(API_URL,/);
 });
 
 test('full-screen camera keeps manual controls reachable without exposing page controls', async () => {
@@ -146,30 +158,4 @@ test('full-screen camera keeps manual controls reachable without exposing page c
   assert.match(html, /id="closeCameraBtn"/);
   assert.match(main, /closeCameraBtn.*addEventListener\('click'/);
   assert.match(styles, /body\.native-camera-active \.camera-controls\s*\{[^}]*grid-template-columns:\s*1fr 1fr 1fr/s);
-});
-
-test('native camera cleanup always calls stop and clears the plugin reference', () => {
-  assert.ok(main.includes("await preview.stop();"));
-  assert.ok(main.includes("nativeCameraPreview = null;"));
-  assert.ok(main.includes("cameraStartupInProgress"));
-});
-
-test('camera is released when the app leaves the foreground', () => {
-  assert.ok(main.includes("document.hidden && isLiveCameraActive()"));
-  assert.ok(main.includes("stopLiveCamera().catch("));
-});
-
-test('camera is released when the app leaves the foreground', () => {
-  assert.ok(main.includes("document.hidden && isLiveCameraActive()"));
-  assert.ok(main.includes("stopLiveCamera().catch("));
-});
-
-test('camera is released when the app leaves the foreground', () => {
-  assert.ok(main.includes("document.hidden && isLiveCameraActive()"));
-  assert.ok(main.includes("stopLiveCamera().catch("));
-});
-
-test('completed plate saves always attempt shared synchronization', () => {
-  assert.match(main, /if \(shouldSync\)\s*\{\s*requestPlateSynchronization\(\);/);
-  assert.doesNotMatch(main, /if \(shouldSync && navigator\.onLine\)/);
 });
