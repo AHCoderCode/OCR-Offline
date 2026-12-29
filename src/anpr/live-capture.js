@@ -227,6 +227,8 @@ export function selectLivePlateReading(readings) {
     live_view_total: totalViews,
     verified: isPlausibleLivePlateText(winner.text) &&
       averageScore >= 0.10 &&
+      winner.views >= 2 &&
+      totalViews >= 2 &&
       consensus >= 0.66
   };
 }
