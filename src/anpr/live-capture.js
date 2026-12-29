@@ -4,15 +4,23 @@ export const LIVE_CAMERA_MIN_STABLE_FRAMES = 3;
 export const LIVE_CAMERA_STRONG_MIN_STABLE_FRAMES = 2;
 export const LIVE_CAMERA_RECOVERY_INTERVAL = 3;
 
-export function shouldCaptureLivePlate(score, consecutiveDetections) {
+export function shouldCaptureLivePlate(
+  score,
+  consecutiveDetections,
+  minimumScore = LIVE_CAMERA_DETECTION_THRESHOLD
+) {
   const confidence = Number(score);
   const streak = Number(consecutiveDetections);
+  const requestedMinimum = Number(minimumScore);
+  const safeMinimum = Number.isFinite(requestedMinimum)
+    ? Math.max(0.15, Math.min(LIVE_CAMERA_DETECTION_THRESHOLD, requestedMinimum))
+    : LIVE_CAMERA_DETECTION_THRESHOLD;
 
   if (!Number.isFinite(confidence) || !Number.isFinite(streak) || streak < 1) return false;
   if (confidence >= LIVE_CAMERA_STRONG_DETECTION_THRESHOLD) {
     return streak >= LIVE_CAMERA_STRONG_MIN_STABLE_FRAMES;
   }
-  return confidence >= LIVE_CAMERA_DETECTION_THRESHOLD &&
+  return confidence >= safeMinimum &&
     streak >= LIVE_CAMERA_MIN_STABLE_FRAMES;
 }
 
