@@ -27,8 +27,11 @@ test('native camera uses the full viewport and hides the scrolling app controls'
 
 test('the full green guide is positioned before the native preview starts', () => {
   assert.match(main, /let cameraGuideBox = \{ left: 0\.035, top: 0\.075, right: 0\.965, bottom: 0\.84 \}/);
-  const updateIndex = main.indexOf('      updateCameraGuide();');
-  const startIndex = main.indexOf('      await nativeCameraPreview.start({');
+  const openStart = main.indexOf('async function openLiveCamera()');
+  const openEnd = main.indexOf('function cameraBoxOverlap', openStart);
+  const openCamera = main.slice(openStart, openEnd);
+  const updateIndex = openCamera.indexOf('updateCameraGuide();');
+  const startIndex = openCamera.indexOf('await preview.start({');
   assert.ok(updateIndex >= 0 && startIndex > updateIndex);
   assert.match(styles, /body\.native-camera-active #cameraGuide\s*\{[^}]*border:\s*3px solid var\(--green\)/s);
 });
@@ -60,9 +63,13 @@ test('native capture retries full-resolution photos instead of silently using a 
   const start = main.indexOf('async function captureCameraStill');
   const end = main.indexOf('function drawAutoRecognitionFrame', start);
   const captureStill = main.slice(start, end);
-  assert.match(captureStill, /for \(let attempt = 0; attempt < 2; attempt \+= 1\)/);
-  assert.match(captureStill, /Full-resolution capture failed/);
-  assert.doesNotMatch(captureStill, /return fallbackFrame/);
+  const nativeStart = captureStill.indexOf('if (isNativeAndroid) {');
+  const browserStart = captureStill.indexOf('if (fallbackFrame?.width', nativeStart);
+  const nativeCapture = captureStill.slice(nativeStart, browserStart);
+  assert.match(nativeCapture, /for \(let attempt = 0; attempt < 2; attempt \+= 1\)/);
+  assert.match(nativeCapture, /Full-resolution capture failed/);
+  assert.doesNotMatch(nativeCapture, /fallbackFrame|captureCameraFrameSample/);
+  assert.match(captureStill, /return fallbackFrame/);
 });
 
 test('camera start and stop operations are serialized against stale startup results', () => {
