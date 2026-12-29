@@ -200,7 +200,7 @@ export function selectLivePlateReading(readings) {
 
   const winner = ranked[0];
   const averageScore = winner.scoreTotal / Math.max(1, winner.attempts);
-  const outerConsensus = attempts.length ? winner.attempts / attempts.length : 0;
+  const outerConsensus = attempts.length > 1 ? winner.attempts / attempts.length : 0;
   const consensus = Math.max(winner.sourceConsensus, outerConsensus);
 
   return {
