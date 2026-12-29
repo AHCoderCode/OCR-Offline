@@ -748,7 +748,11 @@ function cropCameraFrameToGuide(sourceFrame) {
 async function captureCameraStill(fallbackFrame = null) {
   if (fallbackFrame?.width > 0 && fallbackFrame?.height > 0) return fallbackFrame;
 
-  if (latestCameraFrame?.width > 0 && latestCameraFrame?.height > 0) {
+  if (
+    latestCameraFrame?.width > 0 &&
+    latestCameraFrame?.height > 0 &&
+    Date.now() - latestCameraFrameTime < 1500
+  ) {
     return latestCameraFrame;
   }
 
@@ -1214,6 +1218,30 @@ function appendProgressResult(plate, completed, total) {
 
 function renderResults(data, options = {}) {
   lastResults = deduplicatePlateResults(data.plates);
+
+  const verifiedLivePlate = options.verifiedLivePlate;
+  if (verifiedLivePlate?.verified && verifiedLivePlate.text) {
+    const matchingIndex = lastResults.findIndex((plate) =>
+      cameraBoxOverlap(plate.box, verifiedLivePlate.box) >= 0.12
+    );
+    const trustedLiveResult = {
+      ...verifiedLivePlate,
+      candidate_source: 'live-camera-verified',
+      human_verification_required: true
+    };
+
+    if (matchingIndex >= 0) {
+      lastResults[matchingIndex] = {
+        ...lastResults[matchingIndex],
+        ...trustedLiveResult
+      };
+    } else if (lastResults.length === 1) {
+      lastResults[0] = trustedLiveResult;
+    } else {
+      lastResults.unshift(trustedLiveResult);
+    }
+  }
+
   plateResults.replaceChildren();
 
   if (lastResults.length === 0) {
@@ -1431,7 +1459,7 @@ $('liveBtn').addEventListener('click', () => {
   }
 });
 $('flashBtn').addEventListener('click', toggleCameraLight);
-$('captureBtn').addEventListener('click', () => captureLivePhoto(false, latestCameraFrame));
+$('captureBtn').addEventListener('click', () => captureLivePhoto(false));
 $('closeCameraBtn').addEventListener('click', async () => {
   await stopLiveCamera();
   showStatus('Live camera closed.');
