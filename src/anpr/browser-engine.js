@@ -1285,6 +1285,107 @@ export async function detectLiveBrowserPlateCandidates(
   return suppressDuplicateDetections(combined);
 }
 
+function extractDominantLiveTextBand(source) {
+  if (!source?.width || !source?.height || source.width < 96 || source.height < 32) return null;
+
+  const pixels = pixelsOf(source).data;
+  const width = source.width;
+  const height = source.height;
+  const rowCounts = new Uint32Array(height);
+  const rowLeft = new Int32Array(height).fill(width);
+  const rowRight = new Int32Array(height).fill(-1);
+  const xStart = Math.floor(width * 0.02);
+  const xEnd = Math.ceil(width * 0.98);
+  const yStart = Math.floor(height * 0.07);
+  const yEnd = Math.ceil(height * 0.94);
+  const threshold = 112;
+
+  for (let y = yStart; y < yEnd; y += 1) {
+    let count = 0;
+    let left = width;
+    let right = -1;
+
+    for (let x = xStart; x < xEnd; x += 1) {
+      const offset = (y * width + x) * 4;
+      const red = pixels[offset];
+      const green = pixels[offset + 1];
+      const blue = pixels[offset + 2];
+      const luminance = red * 0.299 + green * 0.587 + blue * 0.114;
+      if (luminance < threshold) {
+        count += 1;
+        left = Math.min(left, x);
+        right = Math.max(right, x);
+      }
+    }
+
+    rowCounts[y] = count;
+    rowLeft[y] = left;
+    rowRight[y] = right;
+  }
+
+  const activeThreshold = Math.max(2, Math.round(width * 0.006));
+  const mergeGap = Math.max(2, Math.round(height * 0.025));
+  const runs = [];
+  let start = -1;
+  let lastActive = -1;
+
+  for (let y = yStart; y < yEnd; y += 1) {
+    if (rowCounts[y] >= activeThreshold) {
+      if (start < 0) start = y;
+      lastActive = y;
+    } else if (start >= 0 && y - lastActive > mergeGap) {
+      runs.push({ top: start, bottom: lastActive });
+      start = -1;
+      lastActive = -1;
+    }
+  }
+  if (start >= 0) runs.push({ top: start, bottom: lastActive });
+
+  const ranked = runs
+    .map((run) => {
+      let total = 0;
+      let left = width;
+      let right = -1;
+      for (let y = run.top; y <= run.bottom; y += 1) {
+        total += rowCounts[y];
+        if (rowCounts[y] >= activeThreshold) {
+          left = Math.min(left, rowLeft[y]);
+          right = Math.max(right, rowRight[y]);
+        }
+      }
+      const bandHeight = run.bottom - run.top + 1;
+      const span = right >= left ? right - left + 1 : 0;
+      return {
+        ...run,
+        bandHeight,
+        total,
+        span,
+        score: span * Math.sqrt(Math.max(1, total))
+      };
+    })
+    .filter((run) =>
+      run.bandHeight >= Math.max(5, Math.round(height * 0.045)) &&
+      run.bandHeight <= height * 0.58 &&
+      run.span >= width * 0.14
+    )
+    .sort((a, b) => b.score - a.score);
+
+  const selected = ranked[0];
+  if (!selected || selected.bandHeight >= height * 0.72) return null;
+
+  const verticalPadding = Math.max(3, Math.ceil(selected.bandHeight * 0.24));
+  const top = Math.max(0, selected.top - verticalPadding);
+  const bottom = Math.min(height, selected.bottom + verticalPadding + 1);
+  if (bottom - top < 24 || bottom - top >= height * 0.78) return null;
+
+  return cropCanvas(source, {
+    x1: 0,
+    y1: top,
+    x2: width,
+    y2: bottom
+  });
+}
+
 export async function recognizeLivePlateCandidate(image, detection, onStatus = () => {}) {
   if (!image || !Number.isFinite(image.width) || !Number.isFinite(image.height) ||
       image.width < 96 || image.height < 32 || !detection?.box) {
@@ -1348,7 +1449,24 @@ export async function recognizeLivePlateCandidate(image, detection, onStatus = (
   ));
 
   let selected = selectLivePlateReading(readings);
-  if (!isVerifiedLivePlateReading(selected)) {
+  if (!isVerifiedLivePlateReading(selected) ||
+      Number(selected.character_score) < 0.28) {
+    const textBand = extractDominantLiveTextBand(primaryCrop);
+    if (textBand && textBand.height < primaryCrop.height * 0.72) {
+      onStatus?.('Separating the main plate characters from secondary plate text…');
+      readings.push(await readPlateRobust(
+        textBand,
+        config,
+        onStatus,
+        false,
+        true
+      ));
+      selected = selectLivePlateReading(readings);
+    }
+  }
+
+  if (!isVerifiedLivePlateReading(selected) ||
+      Number(selected.character_score) < 0.28) {
     const recoveryBox = alignedCrop
       ? expandedBox
       : expandPartialPlateBox(detection.box, image.width, image.height);
