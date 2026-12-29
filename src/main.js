@@ -748,15 +748,7 @@ function cropCameraFrameToGuide(sourceFrame) {
 async function captureCameraStill(fallbackFrame = null) {
   if (fallbackFrame?.width > 0 && fallbackFrame?.height > 0) return fallbackFrame;
 
-  if (
-    latestCameraFrame?.width > 0 &&
-    latestCameraFrame?.height > 0 &&
-    Date.now() - latestCameraFrameTime < 1500
-  ) {
-    return latestCameraFrame;
-  }
-
-  const sample = await captureCameraFrameSample(98);
+  const sample = await captureCameraFrameSample(92);
   return cropCameraFrameToGuide(sample);
 }
 
@@ -1362,26 +1354,38 @@ async function recognizePlate(verifiedLivePlate = null) {
   showStatus('Scanning…');
 
   try {
-    const { runBrowserAnpr } = await import('./anpr/browser-engine.js');
-    const onRecognitionStatus = (message) => {
-      if (runToken !== activeRunToken) return;
-      $('processingText').textContent = message;
-      showStatus(message);
-    };
-    const onPlateResult = (plate, completed, total) => {
-      if (runToken !== activeRunToken || verifiedLivePlate) return;
-      appendProgressResult(plate, completed, total);
-    };
+    let result;
 
-    const result = await runBrowserAnpr(
-      fileForRun,
-      onRecognitionStatus,
-      previewImage,
-      onPlateResult
-    );
+    if (verifiedLivePlate?.verified && verifiedLivePlate.text) {
+      showStatus('Live plate verified. Saving result…');
+      result = {
+        engine: 'browser-fast-alpr-live-camera',
+        processing_location: 'device',
+        human_verification_required: true,
+        plates: [verifiedLivePlate]
+      };
+    } else {
+      const { runBrowserAnpr } = await import('./anpr/browser-engine.js');
+      const onRecognitionStatus = (message) => {
+        if (runToken !== activeRunToken) return;
+        $('processingText').textContent = message;
+        showStatus(message);
+      };
+      const onPlateResult = (plate, completed, total) => {
+        if (runToken !== activeRunToken) return;
+        appendProgressResult(plate, completed, total);
+      };
+
+      result = await runBrowserAnpr(
+        fileForRun,
+        onRecognitionStatus,
+        previewImage,
+        onPlateResult
+      );
+    }
 
     if (runToken !== activeRunToken) return;
-    renderResults(result, { verifiedLivePlate });
+    renderResults(result);
     if (lastResults.length > 0) {
       await saveFinalResultsToDatabase(runToken);
       if (runToken !== activeRunToken) return;
