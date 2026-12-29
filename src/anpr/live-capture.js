@@ -144,72 +144,77 @@ export function isPlausibleLivePlateText(value) {
 export function selectLivePlateReading(readings) {
   const attempts = Array.isArray(readings) ? readings : [];
   const groups = new Map();
+  let totalViews = 0;
 
   for (const attempt of attempts) {
-    const choices = [
-      attempt,
-      ...(Array.isArray(attempt?.candidate_texts) ? attempt.candidate_texts : []),
-      ...(Array.isArray(attempt?.alternative_texts) ? attempt.alternative_texts.map((text) => ({ text })) : [])
-    ];
-    const perAttempt = new Map();
+    const views = Array.isArray(attempt?.live_view_candidates) &&
+      attempt.live_view_candidates.length
+      ? attempt.live_view_candidates
+      : [[
+          attempt,
+          ...(Array.isArray(attempt?.candidate_texts) ? attempt.candidate_texts : []),
+          ...(Array.isArray(attempt?.alternative_texts)
+            ? attempt.alternative_texts.map((text) => ({ text }))
+            : [])
+        ]];
 
-    for (const choice of choices) {
-      const text = normalizeLivePlateText(choice?.text);
-      if (!isPlausibleLivePlateText(text)) continue;
-      const score = Number(choice?.character_score);
-      const safeScore = Number.isFinite(score) ? Math.max(0, Math.min(1, score)) : 0;
-      const previous = perAttempt.get(text) || { text, score: 0, votes: 0 };
-      previous.score = Math.max(previous.score, safeScore);
-      previous.votes += 1;
-      perAttempt.set(text, previous);
-    }
+    for (const view of views) {
+      totalViews += 1;
+      const candidates = Array.isArray(view) ? view : [view];
+      const perView = new Map();
 
-    for (const [text, choice] of perAttempt) {
-      const group = groups.get(text) || {
-        text,
-        attempts: 0,
-        scoreTotal: 0,
-        bestScore: 0,
-        sourceConsensus: 0
-      };
-      group.attempts += 1;
-      group.scoreTotal += choice.score;
-      group.bestScore = Math.max(group.bestScore, choice.score);
-      if (normalizeLivePlateText(attempt?.text) === text) {
-        group.sourceConsensus = Math.max(
-          group.sourceConsensus,
-          Number(attempt?.live_read_consensus) || 0
-        );
-      } else if (choice.votes >= 2) {
-        group.sourceConsensus = Math.max(group.sourceConsensus, 0.66);
+      for (const choice of candidates) {
+        const text = normalizeLivePlateText(choice?.text);
+        if (!isPlausibleLivePlateText(text)) continue;
+        const score = Number(choice?.character_score);
+        const safeScore = Number.isFinite(score)
+          ? Math.max(0, Math.min(1, score))
+          : 0;
+        perView.set(text, Math.max(perView.get(text) || 0, safeScore));
       }
-      groups.set(text, group);
+
+      for (const [text, score] of perView) {
+        const group = groups.get(text) || {
+          text,
+          views: 0,
+          scoreTotal: 0,
+          bestScore: 0
+        };
+        group.views += 1;
+        group.scoreTotal += score;
+        group.bestScore = Math.max(group.bestScore, score);
+        groups.set(text, group);
+      }
     }
   }
 
   const ranked = [...groups.values()].sort((a, b) =>
-    b.attempts - a.attempts ||
-    (b.scoreTotal / Math.max(1, b.attempts)) - (a.scoreTotal / Math.max(1, a.attempts)) ||
+    b.views - a.views ||
+    (b.scoreTotal / Math.max(1, b.views)) - (a.scoreTotal / Math.max(1, a.views)) ||
     b.text.length - a.text.length
   );
-  if (!ranked.length) {
+
+  if (!ranked.length || totalViews === 0) {
     return {
       text: '',
       character_score: null,
       live_read_consensus: 0,
+      live_view_count: 0,
+      live_view_total: totalViews,
       verified: false
     };
   }
 
   const winner = ranked[0];
-  const averageScore = winner.scoreTotal / Math.max(1, winner.attempts);
-  const outerConsensus = attempts.length > 1 ? winner.attempts / attempts.length : 0;
-  const consensus = Math.max(winner.sourceConsensus, outerConsensus);
+  const averageScore = winner.scoreTotal / Math.max(1, winner.views);
+  const consensus = winner.views / totalViews;
 
   return {
     text: winner.text,
     character_score: averageScore,
     live_read_consensus: Math.min(1, consensus),
+    live_view_count: winner.views,
+    live_view_total: totalViews,
     verified: isPlausibleLivePlateText(winner.text) &&
       averageScore >= 0.10 &&
       consensus >= 0.66
