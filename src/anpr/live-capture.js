@@ -212,7 +212,7 @@ export function selectLivePlateReading(readings) {
     live_read_consensus: Math.min(1, consensus),
     verified: isPlausibleLivePlateText(winner.text) &&
       averageScore >= 0.10 &&
-      consensus >= 0.5
+      consensus >= 0.66
   };
 }
 
@@ -223,5 +223,5 @@ export function isVerifiedLivePlateReading(reading) {
     Number.isFinite(score) &&
     score >= 0.10 &&
     Number.isFinite(consensus) &&
-    consensus >= 0.5;
+    consensus >= 0.66;
 }
