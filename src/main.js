@@ -62,8 +62,6 @@ let autoRecoveryActive = false;
 let autoRecoveryRegionIndex = 0;
 let autoRecoveryMisses = 0;
 let autoNextOCRFrame = 0;
-let latestCameraFrame = null;
-let latestCameraFrameTime = 0;
 let cameraGuideBox = { left: 0, top: 0, right: 1, bottom: 1 };
 let cameraGuideDrag = null;
 
@@ -464,8 +462,6 @@ async function stopLiveCamera(invalidateGeneration = true) {
       flash.textContent = 'Light unavailable';
       flash.setAttribute('aria-pressed', 'false');
     }
-    latestCameraFrame = null;
-    latestCameraFrameTime = 0;
 
     const live = $('liveBtn');
     if (live) {
@@ -783,8 +779,6 @@ async function scanAutoRecognitionFrame() {
     } else {
       const guideFrame = cropCameraFrameToGuide(cameraFrame);
       if (!guideFrame) throw new Error('The green camera frame could not be read.');
-      latestCameraFrame = guideFrame;
-      latestCameraFrameTime = Date.now();
 
       const detectionFrame = drawAutoRecognitionFrame(guideFrame);
       const { detectLiveCameraCandidates, verifyLiveCameraCandidate } =
@@ -921,8 +915,6 @@ function startAutoRecognition() {
   autoRecoveryRegionIndex = 0;
   autoRecoveryMisses = 0;
   autoNextOCRFrame = 0;
-  latestCameraFrame = null;
-  latestCameraFrameTime = 0;
   showStatus('Live camera is ready. Searching inside the green frame…', 'success');
   scanAutoRecognitionFrame();
 }
@@ -1217,29 +1209,6 @@ function appendProgressResult(plate, completed, total) {
 
 function renderResults(data, options = {}) {
   lastResults = deduplicatePlateResults(data.plates);
-
-  const verifiedLivePlate = options.verifiedLivePlate;
-  if (verifiedLivePlate?.verified && verifiedLivePlate.text) {
-    const matchingIndex = lastResults.findIndex((plate) =>
-      cameraBoxOverlap(plate.box, verifiedLivePlate.box) >= 0.12
-    );
-    const trustedLiveResult = {
-      ...verifiedLivePlate,
-      candidate_source: 'live-camera-verified',
-      human_verification_required: true
-    };
-
-    if (matchingIndex >= 0) {
-      lastResults[matchingIndex] = {
-        ...lastResults[matchingIndex],
-        ...trustedLiveResult
-      };
-    } else if (lastResults.length === 1) {
-      lastResults[0] = trustedLiveResult;
-    } else {
-      lastResults.unshift(trustedLiveResult);
-    }
-  }
 
   plateResults.replaceChildren();
 
