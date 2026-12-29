@@ -9,8 +9,18 @@ import {
   shouldRunLiveRecovery
 } from './live-capture.js';
 
-export async function detectLiveCameraCandidates(image, frameNumber, onStatus = () => {}) {
+export async function detectLiveCameraCandidates(
+  image,
+  frameNumber,
+  onStatus = () => {},
+  recoveryRegionOverride = null
+) {
   if (!image || !Number.isFinite(image.width) || !Number.isFinite(image.height)) return [];
+
+  const override = Number(recoveryRegionOverride);
+  if (recoveryRegionOverride !== null && Number.isInteger(override) && override >= 0) {
+    return detectLiveBrowserPlateCandidates(image, override % 4, onStatus);
+  }
 
   if (shouldRunLiveRecovery(frameNumber)) {
     const recoveryIndex = Math.floor(Number(frameNumber) / 3) % 4;
