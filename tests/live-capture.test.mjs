@@ -121,12 +121,14 @@ test('live OCR rejects weak or non-consensual readings before auto-capture', () 
 test('live OCR accepts a plausible plate supported by independent image views', () => {
   assert.equal(isVerifiedLivePlateReading({
     text: 'AFR420',
-    character_score: 0.12,
-    live_read_consensus: 0.66
+    character_score: 0.28,
+    live_read_consensus: 0.66,
+    live_view_count: 2,
+    live_view_total: 3
   }), true);
 });
 
-test('a single repeated plate-shaped alternative can replace a non-plate OCR result', () => {
+test('duplicate beam alternatives from one OCR view do not count as independent confirmation', () => {
   const selected = selectLivePlateReading([{
     text: '53335EJ',
     character_score: 0.92,
@@ -137,24 +139,22 @@ test('a single repeated plate-shaped alternative can replace a non-plate OCR res
     ]
   }]);
   assert.equal(selected.text, 'AFR420');
-  assert.equal(selected.live_read_consensus, 0.66);
-  assert.equal(selected.verified, true);
+  assert.equal(selected.live_view_count, 1);
+  assert.equal(selected.verified, false);
 });
 
-test('candidate selection prefers a valid registration over an invalid OCR string', () => {
-  const selected = selectLivePlateReading([
-    {
-      text: '53335EJ',
-      character_score: 0.92,
-      live_read_consensus: 0.99,
-      candidate_texts: [{ text: 'AFR420', character_score: 0.32 }]
-    },
-    {
-      text: 'AFR420',
-      character_score: 0.36,
-      live_read_consensus: 0.66
-    }
-  ]);
+test('candidate selection prefers a valid registration confirmed in independent image views', () => {
+  const selected = selectLivePlateReading([{
+    text: '53335EJ',
+    character_score: 0.92,
+    live_view_candidates: [
+      [{ text: 'AFR420', character_score: 0.32 }],
+      [{ text: 'AFR420', character_score: 0.36 }],
+      [{ text: '53335EJ', character_score: 0.92 }]
+    ]
+  }]);
   assert.equal(selected.text, 'AFR420');
+  assert.equal(selected.live_view_count, 2);
+  assert.equal(selected.live_view_total, 2);
   assert.equal(selected.verified, true);
 });
