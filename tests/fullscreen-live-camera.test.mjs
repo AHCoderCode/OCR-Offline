@@ -72,6 +72,15 @@ test('native capture retries full-resolution photos instead of silently using a 
   assert.match(captureStill, /return fallbackFrame/);
 });
 
+test('a plate found in a recovery tile keeps the same tile active for confirmation frames', () => {
+  assert.match(main, /let autoRecoveryActive = false/);
+  assert.match(main, /let autoRecoveryRegionIndex = 0/);
+  assert.match(main, /const useRecoveryScan = autoRecoveryActive \|\| shouldRunLiveRecovery\(autoDetectionFrames\)/);
+  assert.match(main, /autoRecoveryActive\s*\?\s*autoRecoveryRegionIndex/);
+  assert.match(main, /candidate\.candidate_source === 'live-recovery-tile'/);
+  assert.match(main, /if \(autoRecoveryMisses >= 2\)/);
+});
+
 test('camera start and stop operations are serialized against stale startup results', () => {
   assert.match(main, /let cameraGeneration = 0/);
   assert.match(main, /let cameraStopPromise = null/);
