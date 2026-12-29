@@ -1264,18 +1264,21 @@ export async function detectBrowserPlateCandidates(image, onStatus = () => {}, t
 export async function detectLiveBrowserPlateCandidates(
   image,
   recoveryIndex = 0,
-  onStatus = () => {}
+  onStatus = () => {},
+  recoveryOnly = false
 ) {
   if (!image || !Number.isFinite(image.width) || !Number.isFinite(image.height) ||
       image.width < 64 || image.height < 32) {
     return [];
   }
 
-  const fullFrame = await detectPlatesSingle(
-    image,
-    onStatus,
-    LIVE_CAMERA_DETECTION_THRESHOLD
-  );
+  const fullFrame = recoveryOnly
+    ? []
+    : await detectPlatesSingle(
+        image,
+        onStatus,
+        LIVE_CAMERA_DETECTION_THRESHOLD
+      );
   const region = getLiveDetectionRegion(image.width, image.height, recoveryIndex);
   if (!region) return suppressDuplicateDetections(fullFrame);
 
@@ -1289,11 +1292,14 @@ export async function detectLiveBrowserPlateCandidates(
   }
 
   const mappedTileDetections = tileDetections
-    .map((candidate) => mapLiveDetectionToFrame(candidate, region))
+    .map((candidate) => {
+      const mapped = mapLiveDetectionToFrame(candidate, region);
+      return mapped ? { ...mapped, recovery_region_index: recoveryIndex } : null;
+    })
     .filter(Boolean);
 
   const combined = [...fullFrame, ...mappedTileDetections];
-  if (!combined.length) {
+  if (!combined.length && !recoveryOnly) {
     const enhancedFrame = enhancedCanvas(image);
     const enhancedDetections = await detectPlatesSingle(enhancedFrame, onStatus, 0.22);
     combined.push(...enhancedDetections.map((candidate) => ({
