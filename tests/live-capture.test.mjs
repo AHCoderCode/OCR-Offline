@@ -31,6 +31,13 @@ test('detections below the live threshold never trigger capture', () => {
   assert.equal(shouldCaptureLivePlate(LIVE_CAMERA_STRONG_DETECTION_THRESHOLD - 0.01, 2), false);
 });
 
+test('low-confidence recovery detections still need three stable frames and OCR confirmation', () => {
+  assert.equal(shouldCaptureLivePlate(0.20, 1, 0.18), false);
+  assert.equal(shouldCaptureLivePlate(0.20, 2, 0.18), false);
+  assert.equal(shouldCaptureLivePlate(0.20, 3, 0.18), true);
+  assert.equal(shouldCaptureLivePlate(0.16, 8, 0.18), false);
+});
+
 test('invalid scores and streaks never trigger camera capture', () => {
   assert.equal(shouldCaptureLivePlate(Number.NaN, 3), false);
   assert.equal(shouldCaptureLivePlate(undefined, 2), false);
