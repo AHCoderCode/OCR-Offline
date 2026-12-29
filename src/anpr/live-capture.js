@@ -158,8 +158,9 @@ export function selectLivePlateReading(readings) {
       if (!isPlausibleLivePlateText(text)) continue;
       const score = Number(choice?.character_score);
       const safeScore = Number.isFinite(score) ? Math.max(0, Math.min(1, score)) : 0;
-      const previous = perAttempt.get(text) || { text, score: 0 };
+      const previous = perAttempt.get(text) || { text, score: 0, votes: 0 };
       previous.score = Math.max(previous.score, safeScore);
+      previous.votes += 1;
       perAttempt.set(text, previous);
     }
 
@@ -179,6 +180,8 @@ export function selectLivePlateReading(readings) {
           group.sourceConsensus,
           Number(attempt?.live_read_consensus) || 0
         );
+      } else if (choice.votes >= 2) {
+        group.sourceConsensus = Math.max(group.sourceConsensus, 0.66);
       }
       groups.set(text, group);
     }
