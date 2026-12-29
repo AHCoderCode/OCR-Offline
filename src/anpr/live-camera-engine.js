@@ -19,7 +19,7 @@ export async function detectLiveCameraCandidates(
 
   const override = Number(recoveryRegionOverride);
   if (recoveryRegionOverride !== null && Number.isInteger(override) && override >= 0) {
-    return detectLiveBrowserPlateCandidates(image, override % 4, onStatus);
+    return detectLiveBrowserPlateCandidates(image, override % 4, onStatus, true);
   }
 
   if (shouldRunLiveRecovery(frameNumber)) {
