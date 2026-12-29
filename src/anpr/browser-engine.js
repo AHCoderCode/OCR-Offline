@@ -1399,10 +1399,14 @@ function extractDominantLiveTextBand(source) {
   const selected = ranked[0];
   if (!selected || selected.bandHeight >= height * 0.72) return null;
 
-  const verticalPadding = Math.max(3, Math.ceil(selected.bandHeight * 0.24));
+  const verticalPadding = Math.max(
+    8,
+    Math.ceil(selected.bandHeight * 0.58),
+    Math.ceil(height * 0.12)
+  );
   const top = Math.max(0, selected.top - verticalPadding);
   const bottom = Math.min(height, selected.bottom + verticalPadding + 1);
-  if (bottom - top < 24 || bottom - top >= height * 0.78) return null;
+  if (bottom - top < 32 || bottom - top >= height * 0.92) return null;
 
   return cropCanvas(source, {
     x1: 0,
@@ -1464,62 +1468,86 @@ export async function recognizeLivePlateCandidate(image, detection, onStatus = (
     console.warn('Live plate surface alignment was unavailable:', error);
   }
 
-  const readings = [];
   const primaryCrop = alignedCrop || originalCrop;
-  readings.push(await readPlateRobust(
-    primaryCrop,
-    config,
-    onStatus,
-    Boolean(alignedCrop),
-    true
-  ));
+  const attempts = [];
 
-  let selected = selectLivePlateReading(readings);
-  if (!isVerifiedLivePlateReading(selected) ||
-      Number(selected.character_score) < 0.28) {
+  async function evaluateCrop(crop, validateAlignment = false, statusMessage = null) {
+    if (!crop) return null;
+    if (statusMessage) onStatus?.(statusMessage);
+    const reading = await readPlateRobust(
+      crop,
+      config,
+      onStatus,
+      validateAlignment,
+      true
+    );
+    const selected = selectLivePlateReading([reading]);
+    return { reading, selected, crop };
+  }
+
+  let best = await evaluateCrop(primaryCrop, Boolean(alignedCrop));
+
+  if (!best?.selected?.verified || Number(best.selected.character_score) < 0.28) {
     const textBand = extractDominantLiveTextBand(primaryCrop);
-    if (textBand && textBand.height < primaryCrop.height * 0.72) {
-      onStatus?.('Separating the main plate characters from secondary plate text…');
-      readings.push(await readPlateRobust(
+    if (textBand && textBand.height < primaryCrop.height * 0.86) {
+      const bandResult = await evaluateCrop(
         textBand,
-        config,
-        onStatus,
         false,
-        true
-      ));
-      selected = selectLivePlateReading(readings);
+        'Separating the main plate characters from secondary plate text…'
+      );
+      if (bandResult) {
+        attempts.push(bandResult);
+        const currentVerified = Boolean(best?.selected?.verified);
+        const nextVerified = Boolean(bandResult.selected?.verified);
+        const currentScore = Number(best?.selected?.character_score) || 0;
+        const nextScore = Number(bandResult.selected?.character_score) || 0;
+        if (
+          nextVerified && !currentVerified ||
+          nextVerified === currentVerified && nextScore > currentScore
+        ) {
+          best = bandResult;
+        }
+      }
     }
   }
 
-  if (!isVerifiedLivePlateReading(selected) ||
-      Number(selected.character_score) < 0.28) {
+  if (!best?.selected?.verified || Number(best.selected.character_score) < 0.28) {
     const recoveryBox = alignedCrop
       ? expandedBox
       : expandPartialPlateBox(detection.box, image.width, image.height);
     const recoveryCrop = alignedCrop ? originalCrop : cropCanvas(image, recoveryBox);
     if (recoveryCrop &&
         (recoveryCrop.width !== primaryCrop.width || recoveryCrop.height !== primaryCrop.height)) {
-      onStatus?.('Checking a wider live plate crop…');
-      readings.push(await readPlateRobust(
+      const recoveryResult = await evaluateCrop(
         recoveryCrop,
-        config,
-        onStatus,
         false,
-        true
-      ));
-      selected = selectLivePlateReading(readings);
+        'Checking a wider live plate crop…'
+      );
+      if (recoveryResult) {
+        attempts.push(recoveryResult);
+        const currentVerified = Boolean(best?.selected?.verified);
+        const nextVerified = Boolean(recoveryResult.selected?.verified);
+        const currentScore = Number(best?.selected?.character_score) || 0;
+        const nextScore = Number(recoveryResult.selected?.character_score) || 0;
+        if (
+          nextVerified && !currentVerified ||
+          nextVerified === currentVerified && nextScore > currentScore
+        ) {
+          best = recoveryResult;
+        }
+      }
     }
   }
 
+  const selected = best?.selected || selectLivePlateReading([]);
+  const chosenReading = best?.reading;
   return {
     ...selected,
     box: surfaceGeometry?.box || expandedBox,
     detection_score: Number(detection.detection_score) || 0,
     candidate_source: 'live-camera-verified',
     alignment_angle: surfaceGeometry?.angleDegrees ?? null,
-    candidate_texts: readings.flatMap((reading) =>
-      Array.isArray(reading.candidate_texts) ? reading.candidate_texts : [reading]
-    ),
+    candidate_texts: chosenReading?.candidate_texts || [],
     verified: isVerifiedLivePlateReading(selected),
     human_verification_required: true
   };
