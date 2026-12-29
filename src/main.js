@@ -809,7 +809,10 @@ async function scanAutoRecognitionFrame() {
           const width = item.box.x2 - item.box.x1;
           const height = item.box.y2 - item.box.y1;
           const ratio = width / Math.max(1, height);
-          return item.detection_score >= LIVE_CAMERA_DETECTION_THRESHOLD &&
+          const minimumScore = item.candidate_source === 'live-recovery-tile'
+            ? 0.18
+            : LIVE_CAMERA_DETECTION_THRESHOLD;
+          return item.detection_score >= minimumScore &&
             width >= 20 &&
             height >= 6 &&
             ratio >= 1.2 &&
@@ -829,8 +832,8 @@ async function scanAutoRecognitionFrame() {
         autoRecoveryMisses = 0;
         if (candidate.candidate_source === 'live-recovery-tile') {
           autoRecoveryActive = true;
-          autoRecoveryRegionIndex = autoDetectionFrames === 1
-            ? 0
+          autoRecoveryRegionIndex = Number.isInteger(candidate.recovery_region_index)
+            ? candidate.recovery_region_index
             : Math.floor(autoDetectionFrames / 3) % 4;
         }
 
@@ -844,7 +847,11 @@ async function scanAutoRecognitionFrame() {
         if (
           !autoCaptureClaimed &&
           autoDetectionFrames >= autoNextOCRFrame &&
-          shouldCaptureLivePlate(candidate.detection_score, autoPreviousStreak)
+          shouldCaptureLivePlate(
+            candidate.detection_score,
+            autoPreviousStreak,
+            candidate.candidate_source === 'live-recovery-tile' ? 0.18 : LIVE_CAMERA_DETECTION_THRESHOLD
+          )
         ) {
           showStatus('Plate located. Reading its characters…', 'success');
           const sourceCandidate = scaleLiveDetectionToFrame(
