@@ -1106,7 +1106,18 @@ async function readPlateRobust(
 
   return {
     ...calibrated,
-    candidate_texts: candidateReadings
+    candidate_texts: candidateReadings,
+    ...(requireLiveAgreement ? {
+      live_view_candidates: readings.map((reading) => {
+        const candidates = Array.isArray(reading.candidate_texts) && reading.candidate_texts.length
+          ? reading.candidate_texts.slice(0, 16)
+          : [reading];
+        return candidates.map((candidate) => ({
+          text: candidate.text,
+          character_score: candidate.character_score
+        }));
+      })
+    } : {})
   };
 }
 
