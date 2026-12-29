@@ -159,7 +159,6 @@ export function selectLivePlateReading(readings) {
         ]];
 
     for (const view of views) {
-      totalViews += 1;
       const candidates = Array.isArray(view) ? view : [view];
       const perView = new Map();
 
@@ -172,6 +171,9 @@ export function selectLivePlateReading(readings) {
           : 0;
         perView.set(text, Math.max(perView.get(text) || 0, safeScore));
       }
+
+      if (perView.size === 0) continue;
+      totalViews += 1;
 
       for (const [text, score] of perView) {
         const group = groups.get(text) || {
@@ -224,9 +226,15 @@ export function selectLivePlateReading(readings) {
 export function isVerifiedLivePlateReading(reading) {
   const score = Number(reading?.character_score);
   const consensus = Number(reading?.live_read_consensus);
+  const supportingViews = Number(reading?.live_view_count);
+  const totalViews = Number(reading?.live_view_total);
   return isPlausibleLivePlateText(reading?.text) &&
     Number.isFinite(score) &&
     score >= 0.10 &&
     Number.isFinite(consensus) &&
-    consensus >= 0.66;
+    consensus >= 0.66 &&
+    Number.isFinite(supportingViews) &&
+    supportingViews >= 2 &&
+    Number.isFinite(totalViews) &&
+    totalViews >= 2;
 }
