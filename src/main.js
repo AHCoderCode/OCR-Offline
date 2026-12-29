@@ -58,6 +58,7 @@ let cameraStartupInProgress = false;
 let cameraGeneration = 0;
 let cameraStopPromise = null;
 let liveCaptureInProgress = false;
+let cameraSampleQueue = Promise.resolve();
 let autoRecoveryActive = false;
 let autoRecoveryRegionIndex = 0;
 let autoRecoveryMisses = 0;
@@ -686,25 +687,32 @@ async function canvasFromBase64Image(value) {
   return canvas;
 }
 
-async function captureCameraFrameSample(quality = 94) {
-  let frame = null;
-
+async function captureCameraFrameSampleNow(quality) {
   if (nativeCameraActive && nativeCameraPreview) {
     const sample = await nativeCameraPreview.captureSample({ quality });
-    frame = await canvasFromBase64Image(sample?.value);
-  } else {
-    const video = $('cameraVideo');
-    if (!cameraStream || !video || video.readyState < 2 || !video.videoWidth || !video.videoHeight) {
-      return null;
-    }
-
-    frame = document.createElement('canvas');
-    frame.width = video.videoWidth;
-    frame.height = video.videoHeight;
-    frame.getContext('2d', { willReadFrequently: true }).drawImage(video, 0, 0);
+    return canvasFromBase64Image(sample?.value);
   }
 
+  const video = $('cameraVideo');
+  if (!cameraStream || !video || video.readyState < 2 || !video.videoWidth || !video.videoHeight) {
+    return null;
+  }
+
+  const frame = document.createElement('canvas');
+  frame.width = video.videoWidth;
+  frame.height = video.videoHeight;
+  const context = frame.getContext('2d', { willReadFrequently: true });
+  if (!context) return null;
+  context.drawImage(video, 0, 0, frame.width, frame.height);
   return frame;
+}
+
+async function captureCameraFrameSample(quality = 94) {
+  const task = cameraSampleQueue
+    .catch(() => undefined)
+    .then(() => captureCameraFrameSampleNow(quality));
+  cameraSampleQueue = task.catch(() => undefined);
+  return task;
 }
 
 function cropCameraFrameToGuide(sourceFrame) {
