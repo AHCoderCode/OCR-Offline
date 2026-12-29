@@ -1469,8 +1469,6 @@ export async function recognizeLivePlateCandidate(image, detection, onStatus = (
   }
 
   const primaryCrop = alignedCrop || originalCrop;
-  const attempts = [];
-
   async function evaluateCrop(crop, validateAlignment = false, statusMessage = null) {
     if (!crop) return null;
     if (statusMessage) onStatus?.(statusMessage);
@@ -1496,7 +1494,6 @@ export async function recognizeLivePlateCandidate(image, detection, onStatus = (
         'Separating the main plate characters from secondary plate text…'
       );
       if (bandResult) {
-        attempts.push(bandResult);
         const currentVerified = Boolean(best?.selected?.verified);
         const nextVerified = Boolean(bandResult.selected?.verified);
         const currentScore = Number(best?.selected?.character_score) || 0;
@@ -1524,7 +1521,6 @@ export async function recognizeLivePlateCandidate(image, detection, onStatus = (
         'Checking a wider live plate crop…'
       );
       if (recoveryResult) {
-        attempts.push(recoveryResult);
         const currentVerified = Boolean(best?.selected?.verified);
         const nextVerified = Boolean(recoveryResult.selected?.verified);
         const currentScore = Number(best?.selected?.character_score) || 0;
