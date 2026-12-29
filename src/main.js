@@ -1,7 +1,12 @@
 import './style.css';
 import { Capacitor } from '@capacitor/core';
 import { deduplicatePlateResults } from './anpr/result-deduplication.js';
-import { shouldCaptureLivePlate } from './anpr/live-capture.js';
+import {
+  LIVE_CAMERA_DETECTION_THRESHOLD,
+  LIVE_CAMERA_RECOVERY_INTERVAL,
+  shouldCaptureLivePlate,
+  shouldRunLiveRecovery
+} from './anpr/live-capture.js';
 import { initializePlateDatabase, saveRecognizedPlate, syncAllPlates } from './plate-database.js';
 
 const $ = (id) => document.getElementById(id);
@@ -46,6 +51,9 @@ let autoDetectionFrames = 0;
 let autoCaptureClaimed = false;
 let autoFrameCanvas = null;
 let cameraStartupInProgress = false;
+let cameraGeneration = 0;
+let cameraStopPromise = null;
+let liveCaptureInProgress = false;
 let cameraGuideBox = { left: 0.035, top: 0.075, right: 0.965, bottom: 0.84 };
 let cameraGuideDrag = null;
 
@@ -113,7 +121,7 @@ function releasePreview() {
 }
 
 function clearImage(showMessage = true, clearSaved = true) {
-  stopLiveCamera();
+  void stopLiveCamera().catch((error) => console.warn('Camera cleanup failed while clearing the image:', error));
   activeRunToken += 1;
   releasePreview();
   selectedFile = null;
@@ -270,7 +278,7 @@ async function startModelWarmup() {
 
 function handleFile(file, decodedImage = null) {
   if (!file || isProcessing) return;
-  stopLiveCamera();
+  void stopLiveCamera().catch((error) => console.warn('Camera cleanup failed while selecting an image:', error));
 
   if (file.size > MAX_UPLOAD_BYTES) {
     showStatus('This image is larger than 30 MB. Choose a smaller image.', 'error');
@@ -379,57 +387,80 @@ function unlockNativeCameraPage() {
   window.scrollTo(saved.scrollX, saved.scrollY);
 }
 
-async function stopLiveCamera() {
+async function stopLiveCamera(invalidateGeneration = true) {
+  if (invalidateGeneration) cameraGeneration += 1;
   stopAutoRecognition();
   torchEnabled = false;
 
-  if (nativeCameraPreview) {
-    const preview = nativeCameraPreview;
-    try {
-      await preview.setFlashMode({ flashMode: 'off' });
-    } catch {
-    }
-    try {
-      await preview.stop();
-    } catch (error) {
-      console.warn('Native camera preview cleanup reported an issue:', error);
-    }
-    nativeCameraPreview = null;
+  if (cameraStopPromise) {
+    await cameraStopPromise;
+    return;
   }
+
+  const preview = nativeCameraPreview;
+  nativeCameraPreview = null;
   nativeCameraActive = false;
-
-  if (cameraStream) {
-    for (const track of cameraStream.getTracks()) track.stop();
-    cameraStream = null;
-  }
-
+  const stream = cameraStream;
+  cameraStream = null;
   cameraTrack = null;
-  const video = $('cameraVideo');
-  if (video) {
-    video.srcObject = null;
-    video.classList.remove('hidden');
-  }
 
-  document.documentElement.classList.remove('native-camera-active');
-  document.body.classList.remove('native-camera-active');
-  $('uploadPanel')?.classList.remove('native-camera-active');
+  const cleanup = (async () => {
+    if (preview) {
+      try {
+        await preview.setFlashMode({ flashMode: 'off' });
+      } catch {
+      }
+      try {
+        await preview.stop();
+      } catch (error) {
+        console.warn('Native camera preview cleanup reported an issue:', error);
+      }
+    }
 
-  const stage = $('cameraStage');
-  if (stage) stage.classList.add('hidden');
-  restoreCameraStageToPanel();
-  unlockNativeCameraPage();
+    if (stream) {
+      for (const track of stream.getTracks()) {
+        try {
+          track.stop();
+        } catch (error) {
+          console.warn('Camera track cleanup reported an issue:', error);
+        }
+      }
+    }
 
-  const flash = $('flashBtn');
-  if (flash) {
-    flash.disabled = true;
-    flash.textContent = 'Light unavailable';
-  }
+    const video = $('cameraVideo');
+    if (video) {
+      video.srcObject = null;
+      video.classList.remove('hidden');
+    }
 
-  const live = $('liveBtn');
-  if (live) {
-    live.setAttribute('aria-pressed', 'false');
-    live.querySelector('strong').textContent = 'Live camera';
-    live.querySelector('.live-action').textContent = 'OPEN';
+    document.documentElement.classList.remove('native-camera-active');
+    document.body.classList.remove('native-camera-active');
+    $('uploadPanel')?.classList.remove('native-camera-active');
+
+    const stage = $('cameraStage');
+    if (stage) stage.classList.add('hidden');
+    restoreCameraStageToPanel();
+    unlockNativeCameraPage();
+
+    const flash = $('flashBtn');
+    if (flash) {
+      flash.disabled = true;
+      flash.textContent = 'Light unavailable';
+    }
+
+    const live = $('liveBtn');
+    if (live) {
+      live.setAttribute('aria-pressed', 'false');
+      live.querySelector('strong').textContent = 'Live camera';
+      live.querySelector('.live-action').textContent = 'OPEN';
+    }
+  })();
+
+  cameraStopPromise = cleanup;
+  try {
+    await cleanup;
+  } finally {
+    if (cameraStopPromise === cleanup) cameraStopPromise = null;
   }
 }
 
@@ -437,6 +468,7 @@ async function openLiveCamera() {
   if (isProcessing || cameraStartupInProgress) return false;
 
   cameraStartupInProgress = true;
+  const generation = ++cameraGeneration;
   const liveButton = $('liveBtn');
   liveButton.disabled = true;
 
@@ -449,10 +481,11 @@ async function openLiveCamera() {
 
     if (!modelsReady) {
       const ready = await startModelWarmup();
-      if (!ready || !modelsReady) return false;
+      if (!ready || !modelsReady || generation !== cameraGeneration) return false;
     }
 
-    await stopLiveCamera();
+    await stopLiveCamera(false);
+    if (generation !== cameraGeneration) return false;
     showStatus('Opening the rear camera…');
     const stage = $('cameraStage');
     const video = $('cameraVideo');
@@ -463,7 +496,9 @@ async function openLiveCamera() {
 
       if (isNativeAndroid) {
         const cameraModule = await import('@capacitor-community/camera-preview');
-        nativeCameraPreview = cameraModule.CameraPreview;
+        if (generation !== cameraGeneration) return false;
+        const preview = cameraModule.CameraPreview;
+        nativeCameraPreview = preview;
         video.classList.add('hidden');
         moveCameraStageToOverlay();
 
@@ -473,13 +508,14 @@ async function openLiveCamera() {
 
         updateCameraGuide();
         await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        if (generation !== cameraGeneration) return false;
         const frameRect = stage.getBoundingClientRect();
         if (frameRect.width < 160 || frameRect.height < 240) {
           throw new Error('The full-screen camera area is not ready yet.');
         }
 
         nativeCameraActive = true;
-        await nativeCameraPreview.start({
+        await preview.start({
           position: 'rear',
           x: Math.round(frameRect.left),
           y: Math.round(frameRect.top),
@@ -491,9 +527,19 @@ async function openLiveCamera() {
           lockAndroidOrientation: false
         });
 
+        if (generation !== cameraGeneration) {
+          try {
+            await preview.stop();
+          } catch {
+          }
+          if (nativeCameraPreview === preview) nativeCameraPreview = null;
+          nativeCameraActive = false;
+          return false;
+        }
+
         let modes = [];
         try {
-          const supported = await nativeCameraPreview.getSupportedFlashModes();
+          const supported = await preview.getSupportedFlashModes();
           modes = Array.isArray(supported?.result) ? supported.result : [];
         } catch {
           modes = [];
@@ -505,7 +551,7 @@ async function openLiveCamera() {
           'Hold the plate steady inside the frame. The camera closes as soon as it is detected.';
       } else {
         video.classList.remove('hidden');
-        cameraStream = await navigator.mediaDevices.getUserMedia({
+        const stream = await navigator.mediaDevices.getUserMedia({
           audio: false,
           video: {
             facingMode: { ideal: 'environment' },
@@ -513,13 +559,19 @@ async function openLiveCamera() {
             height: { ideal: 1080 }
           }
         });
+        if (generation !== cameraGeneration) {
+          for (const track of stream.getTracks()) track.stop();
+          return false;
+        }
 
-        video.srcObject = cameraStream;
+        cameraStream = stream;
+        video.srcObject = stream;
         await video.play();
+        if (generation !== cameraGeneration) return false;
         updateCameraFrameLayout();
         updateCameraGuide();
 
-        cameraTrack = cameraStream.getVideoTracks()[0] || null;
+        cameraTrack = stream.getVideoTracks()[0] || null;
         let capabilities = {};
         try {
           capabilities = cameraTrack?.getCapabilities?.() || {};
@@ -533,6 +585,7 @@ async function openLiveCamera() {
           'Hold the plate steady inside the frame. The camera closes as soon as it is detected.';
       }
 
+      if (generation !== cameraGeneration) return false;
       const live = $('liveBtn');
       live.setAttribute('aria-pressed', 'true');
       live.querySelector('strong').textContent = 'Camera is open';
@@ -541,7 +594,8 @@ async function openLiveCamera() {
       startAutoRecognition();
       return true;
     } catch (error) {
-      await stopLiveCamera();
+      await stopLiveCamera(false);
+      if (generation !== cameraGeneration) return false;
       const errorMessage = String(error?.message || '').trim();
       const permissionDenied = error?.name === 'NotAllowedError' ||
         /permission.*(denied|not granted)|denied.*permission/i.test(errorMessage);
@@ -559,7 +613,6 @@ async function openLiveCamera() {
     liveButton.disabled = false;
   }
 }
-
 
 
 function cameraBoxOverlap(a, b) {
@@ -634,14 +687,30 @@ async function captureCameraFrameSample() {
 }
 
 async function captureCameraStill(fallbackFrame = null) {
-  if (nativeCameraActive && nativeCameraPreview && typeof nativeCameraPreview.capture === 'function') {
-    try {
-      const photo = await nativeCameraPreview.capture({ quality: 98 });
-      const frame = await canvasFromBase64Image(photo?.value);
-      if (frame?.width > 0 && frame?.height > 0) return frame;
-    } catch (error) {
-      console.warn('Full-resolution camera still was unavailable; using the live frame:', error);
+  const isNativeAndroid = Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android';
+  if (isNativeAndroid) {
+    if (!nativeCameraActive || !nativeCameraPreview ||
+        typeof nativeCameraPreview.capture !== 'function') {
+      throw new Error('The native camera is no longer active. Reopen the live camera and try again.');
     }
+
+    let lastError = null;
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        const photo = await nativeCameraPreview.capture({ quality: 98 });
+        const frame = await canvasFromBase64Image(photo?.value);
+        if (frame?.width > 0 && frame?.height > 0) return frame;
+        throw new Error('The camera returned an empty full-resolution photo.');
+      } catch (error) {
+        lastError = error;
+        if (attempt === 0) await new Promise((resolve) => window.setTimeout(resolve, 180));
+      }
+    }
+
+    throw new Error(
+      'Full-resolution capture failed. The camera is still open; try again.',
+      { cause: lastError }
+    );
   }
 
   if (fallbackFrame?.width > 0 && fallbackFrame?.height > 0) return fallbackFrame;
@@ -679,20 +748,28 @@ async function scanAutoRecognitionFrame() {
     } else {
       autoDetectionFailures = 0;
       const rawFrame = drawAutoRecognitionFrame(sourceFrame);
-      const { detectBrowserPlateCandidates, prepareLiveDetectionFrame } =
-        await import('./anpr/browser-engine.js');
+      const {
+        detectBrowserPlateCandidates,
+        detectLiveBrowserPlateCandidates
+      } = await import('./anpr/browser-engine.js');
       autoDetectionFrames += 1;
-      let candidates = await detectBrowserPlateCandidates(rawFrame, () => {}, 0.32);
-      if (!candidates.length && autoDetectionFrames % 3 === 0) {
-        const enhancedFrame = await prepareLiveDetectionFrame(rawFrame);
-        candidates = await detectBrowserPlateCandidates(enhancedFrame, () => {}, 0.32);
+      let candidates;
+      if (shouldRunLiveRecovery(autoDetectionFrames)) {
+        const recoveryIndex = Math.floor(autoDetectionFrames / LIVE_CAMERA_RECOVERY_INTERVAL) % 4;
+        candidates = await detectLiveBrowserPlateCandidates(rawFrame, recoveryIndex, () => {});
+      } else {
+        candidates = await detectBrowserPlateCandidates(
+          rawFrame,
+          () => {},
+          LIVE_CAMERA_DETECTION_THRESHOLD
+        );
       }
       const candidate = candidates
         .filter((item) => {
           const width = item.box.x2 - item.box.x1;
           const height = item.box.y2 - item.box.y1;
           const ratio = width / Math.max(1, height);
-          return item.detection_score >= 0.32 &&
+          return item.detection_score >= LIVE_CAMERA_DETECTION_THRESHOLD &&
             width >= 24 &&
             height >= 6 &&
             ratio >= 1.2 &&
@@ -844,41 +921,63 @@ async function captureLivePhoto(autoCapture = false, suppliedSampleFrame = null)
     showStatus('The camera is not open.', 'error');
     return;
   }
+  if (liveCaptureInProgress) return;
 
-  let sourceFrame = null;
-  try {
-    sourceFrame = await captureCameraStill(suppliedSampleFrame);
-  } catch (error) {
-    console.warn('Could not capture the full live camera image:', error);
-  }
-
-  if (!sourceFrame?.width || !sourceFrame?.height) {
-    showStatus('The camera frame is not ready. Try again.', 'error');
-    return;
-  }
-
+  liveCaptureInProgress = true;
+  const restartAutoRecognition = autoCapture || autoRecognitionEnabled;
   stopAutoRecognition();
-  await stopLiveCamera();
+  let shouldRestartSearch = false;
 
-  const blob = await new Promise((resolve) => sourceFrame.toBlob(resolve, 'image/jpeg', 0.98));
-  if (!blob || blob.size === 0) {
-    showStatus('The captured image could not be saved. Please scan again.', 'error');
-    return;
+  try {
+    let sourceFrame = null;
+    try {
+      sourceFrame = await captureCameraStill(suppliedSampleFrame);
+    } catch (error) {
+      console.warn('Could not capture the full-resolution live camera image:', error);
+      showStatus(error.message || 'Full-resolution capture failed. Try again.', 'error');
+      shouldRestartSearch = restartAutoRecognition;
+      return;
+    }
+
+    if (!sourceFrame?.width || !sourceFrame?.height) {
+      showStatus('The camera photo is not ready. The camera is still open; try again.', 'error');
+      shouldRestartSearch = restartAutoRecognition;
+      return;
+    }
+
+    const blob = await new Promise((resolve) => {
+      sourceFrame.toBlob(resolve, 'image/jpeg', 0.98);
+    });
+    if (!blob || blob.size === 0) {
+      showStatus('The captured photo could not be saved. The camera is still open; try again.', 'error');
+      shouldRestartSearch = restartAutoRecognition;
+      return;
+    }
+
+    await stopLiveCamera();
+    const file = new File([blob], 'live-capture-' + Date.now() + '.jpg', { type: 'image/jpeg' });
+    const imageSaved = await handleFile(file);
+    if (!imageSaved) {
+      showStatus('The captured image could not be saved on this device. OCR was not started.', 'error');
+      showToast('Image could not be saved');
+      return;
+    }
+
+    showToast(autoCapture
+      ? 'Full-resolution image saved. Camera closed. Running full-image recognition…'
+      : 'Image saved. Camera closed. Scanning…');
+
+    await recognizePlate();
+  } catch (error) {
+    console.error('Live camera capture failed:', error);
+    showStatus(error?.message || 'The live camera photo could not be processed.', 'error');
+    shouldRestartSearch = restartAutoRecognition;
+  } finally {
+    liveCaptureInProgress = false;
+    if (shouldRestartSearch && isLiveCameraActive() && !isProcessing) {
+      startAutoRecognition();
+    }
   }
-
-  const file = new File([blob], 'live-capture-' + Date.now() + '.jpg', { type: 'image/jpeg' });
-  const imageSaved = await handleFile(file);
-  if (!imageSaved) {
-    showStatus('The captured image could not be saved on this device. OCR was not started.', 'error');
-    showToast('Image could not be saved');
-    return;
-  }
-
-  showToast(autoCapture
-    ? 'Full-resolution image saved. Camera closed. Running full-image recognition…'
-    : 'Image saved. Camera closed. Scanning…');
-
-  await recognizePlate();
 }
 
 
@@ -1253,6 +1352,6 @@ startModelWarmup();
 requestPlateSynchronization();
 
 window.addEventListener('beforeunload', () => {
-  stopLiveCamera();
+  void stopLiveCamera().catch((error) => console.warn('Camera cleanup before closing failed:', error));
   if (previewUrl) URL.revokeObjectURL(previewUrl);
 });
