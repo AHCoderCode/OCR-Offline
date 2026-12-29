@@ -95,6 +95,8 @@ test('manual capture requests a fresh preview sample and avoids the slow full st
   assert.match(captureStill, /captureCameraFrameSample\(92\)/);
   assert.doesNotMatch(captureStill, /nativeCameraPreview\.capture\(/);
   assert.match(main, /nativeCameraPreview\.captureSample\(\{ quality \}\)/);
+  assert.match(main, /let cameraSampleQueue = Promise\.resolve\(\)/);
+  assert.match(main, /cameraSampleQueue\.catch\(\(\) => undefined\)/);
   assert.match(main, /captureLivePhoto\(false\)/);
 });
 
