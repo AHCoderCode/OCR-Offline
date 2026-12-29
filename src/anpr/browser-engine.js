@@ -15,7 +15,9 @@ import { deduplicatePlateResults } from './result-deduplication.js';
 import {
   LIVE_CAMERA_DETECTION_THRESHOLD,
   getLiveDetectionRegion,
-  mapLiveDetectionToFrame
+  mapLiveDetectionToFrame,
+  selectLivePlateReading,
+  isVerifiedLivePlateReading
 } from './live-capture.js';
 
 const BASE_URL = import.meta.env.BASE_URL || './';
@@ -1281,6 +1283,102 @@ export async function detectLiveBrowserPlateCandidates(
   }
 
   return suppressDuplicateDetections(combined);
+}
+
+export async function recognizeLivePlateCandidate(image, detection, onStatus = () => {}) {
+  if (!image || !Number.isFinite(image.width) || !Number.isFinite(image.height) ||
+      image.width < 96 || image.height < 32 || !detection?.box) {
+    return {
+      text: '',
+      character_score: null,
+      live_read_consensus: 0,
+      verified: false
+    };
+  }
+
+  if (image.width * image.height > MAX_IMAGE_PIXELS) {
+    throw new Error('The live camera frame exceeds the safe processing size.');
+  }
+
+  const expandedBox = expandPlateBox(detection.box, image.width, image.height);
+  const originalCrop = cropCanvas(image, expandedBox);
+  if (!originalCrop) {
+    return {
+      text: '',
+      character_score: null,
+      live_read_consensus: 0,
+      verified: false
+    };
+  }
+
+  onStatus?.('Reading the plate inside the green frame…');
+  const config = await loadPlateConfig(onStatus);
+  let surfaceGeometry = null;
+  let alignedCrop = null;
+
+  try {
+    surfaceGeometry = estimatePlateSurfaceGeometry(
+      pixelsOf(image).data,
+      image.width,
+      image.height,
+      detection.box
+    );
+    if (surfaceGeometry) {
+      alignedCrop = cropAffine(
+        image,
+        surfaceGeometry.topLeft,
+        surfaceGeometry.topRight,
+        surfaceGeometry.bottomLeft,
+        Math.max(320, Math.min(1400, surfaceGeometry.width)),
+        Math.max(64, Math.min(420, surfaceGeometry.height))
+      );
+    }
+  } catch (error) {
+    console.warn('Live plate surface alignment was unavailable:', error);
+  }
+
+  const readings = [];
+  const primaryCrop = alignedCrop || originalCrop;
+  readings.push(await readPlateRobust(
+    primaryCrop,
+    config,
+    onStatus,
+    Boolean(alignedCrop),
+    true
+  ));
+
+  let selected = selectLivePlateReading(readings);
+  if (!isVerifiedLivePlateReading(selected)) {
+    const recoveryBox = alignedCrop
+      ? expandedBox
+      : expandPartialPlateBox(detection.box, image.width, image.height);
+    const recoveryCrop = alignedCrop ? originalCrop : cropCanvas(image, recoveryBox);
+    if (recoveryCrop &&
+        (recoveryCrop.width !== primaryCrop.width || recoveryCrop.height !== primaryCrop.height)) {
+      onStatus?.('Checking a wider live plate crop…');
+      readings.push(await readPlateRobust(
+        recoveryCrop,
+        config,
+        onStatus,
+        false,
+        true
+      ));
+      selected = selectLivePlateReading(readings);
+    }
+  }
+
+  return {
+    ...selected,
+    box: surfaceGeometry?.box || expandedBox,
+    detection_score: Number(detection.detection_score) || 0,
+    candidate_source: 'live-camera-verified',
+    alignment_angle: surfaceGeometry?.angleDegrees ?? null,
+    candidate_texts: readings.flatMap((reading) =>
+      Array.isArray(reading.candidate_texts) ? reading.candidate_texts : [reading]
+    ),
+    verified: isVerifiedLivePlateReading(selected),
+    human_verification_required: true
+  };
 }
 
 export async function readDetectedPlateCrop(image, onStatus = () => {}) {
