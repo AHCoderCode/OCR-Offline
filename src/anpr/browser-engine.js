@@ -47,7 +47,7 @@ function configureRuntime() {
   if (ortReady) return;
   ort.env.logLevel = 'error';
   ort.env.wasm.numThreads = 1;
-  ort.env.wasm.proxy = false;
+  ort.env.wasm.proxy = true;
 
   const wasmDirectory = new URL(BASE_URL + 'wasm/', window.location.href);
   ort.env.wasm.wasmPaths = {
@@ -248,10 +248,19 @@ async function getSession(url, label, onStatus) {
       enableCpuMemArena: true
     };
 
-    return ort.InferenceSession.create(new Uint8Array(bytes), {
+    const createOptions = {
       ...options,
       executionProviders: ['wasm']
-    });
+    };
+
+    try {
+      return await ort.InferenceSession.create(new Uint8Array(bytes), createOptions);
+    } catch (proxyError) {
+      if (!ort.env.wasm.proxy) throw proxyError;
+      console.warn('ONNX proxy worker is unavailable; falling back to the direct WASM runtime:', proxyError);
+      ort.env.wasm.proxy = false;
+      return ort.InferenceSession.create(new Uint8Array(bytes), createOptions);
+    }
   })();
   sessions.set(url, pending);
   try {
