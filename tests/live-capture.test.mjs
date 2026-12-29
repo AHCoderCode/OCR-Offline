@@ -6,7 +6,13 @@ import {
   shouldCaptureLivePlate,
   shouldRunLiveRecovery,
   getLiveDetectionRegion,
-  mapLiveDetectionToFrame
+  mapLiveDetectionToFrame,
+  scaleLiveDetectionToFrame,
+  isLiveDetectionInsideGuide,
+  normalizeLivePlateText,
+  isPlausibleLivePlateText,
+  selectLivePlateReading,
+  isVerifiedLivePlateReading
 } from '../src/anpr/live-capture.js';
 
 test('a strong plate detection requires a stable follow-up frame', () => {
@@ -23,6 +29,13 @@ test('a moderate plate detection must remain stable for three frames', () => {
 test('detections below the live threshold never trigger capture', () => {
   assert.equal(shouldCaptureLivePlate(LIVE_CAMERA_DETECTION_THRESHOLD - 0.01, 8), false);
   assert.equal(shouldCaptureLivePlate(LIVE_CAMERA_STRONG_DETECTION_THRESHOLD - 0.01, 2), false);
+});
+
+test('low-confidence recovery detections still need three stable frames and OCR confirmation', () => {
+  assert.equal(shouldCaptureLivePlate(0.20, 1, 0.18), false);
+  assert.equal(shouldCaptureLivePlate(0.20, 2, 0.18), false);
+  assert.equal(shouldCaptureLivePlate(0.20, 3, 0.18), true);
+  assert.equal(shouldCaptureLivePlate(0.16, 8, 0.18), false);
 });
 
 test('invalid scores and streaks never trigger camera capture', () => {
@@ -63,4 +76,92 @@ test('a tile detection is mapped back to original camera-frame coordinates', () 
   assert.deepEqual(mapped.box, { x1: 312, y1: 218, x2: 412, y2: 248 });
   assert.equal(mapped.candidate_source, 'live-recovery-tile');
   assert.equal(mapLiveDetectionToFrame(null, null), null);
+});
+
+test('live detector coordinates are scaled back to the camera preview pixels', () => {
+  const scaled = scaleLiveDetectionToFrame(
+    { box: { x1: 100, y1: 50, x2: 400, y2: 150 }, detection_score: 0.7 },
+    1920, 1080, 960, 540
+  );
+  assert.deepEqual(scaled.box, { x1: 200, y1: 100, x2: 800, y2: 300 });
+});
+
+test('detections outside the green camera frame are rejected', () => {
+  const guide = { left: 0.1, top: 0.1, right: 0.9, bottom: 0.9 };
+  assert.equal(isLiveDetectionInsideGuide(
+    { x1: 120, y1: 100, x2: 700, y2: 260 }, 1000, 500, guide
+  ), true);
+  assert.equal(isLiveDetectionInsideGuide(
+    { x1: 40, y1: 100, x2: 700, y2: 260 }, 1000, 500, guide
+  ), false);
+  assert.equal(isLiveDetectionInsideGuide(
+    { x1: 120, y1: 100, x2: 950, y2: 260 }, 1000, 500, guide
+  ), false);
+});
+
+test('normalizes plate separators without changing recognized characters', () => {
+  assert.equal(normalizeLivePlateText('AFR - 420'), 'AFR420');
+});
+
+test('the clear Sindh plate format AFR-420 is accepted as a plate-like reading', () => {
+  assert.equal(isPlausibleLivePlateText('AFR-420'), true);
+  assert.equal(isPlausibleLivePlateText('AFR420'), true);
+});
+
+test('the reported false reading 53335EJ is rejected as an implausible plate format', () => {
+  assert.equal(isPlausibleLivePlateText('53335EJ'), false);
+});
+
+test('live OCR rejects weak or non-consensual readings before auto-capture', () => {
+  assert.equal(isVerifiedLivePlateReading({
+    text: 'AFR420',
+    character_score: 0.12,
+    live_read_consensus: 0.2
+  }), false);
+  assert.equal(isVerifiedLivePlateReading({
+    text: '53335EJ',
+    character_score: 0.92,
+    live_read_consensus: 0.99
+  }), false);
+});
+
+test('live OCR accepts a plausible plate supported by independent image views', () => {
+  assert.equal(isVerifiedLivePlateReading({
+    text: 'AFR420',
+    character_score: 0.28,
+    live_read_consensus: 0.66,
+    live_view_count: 2,
+    live_view_total: 3
+  }), true);
+});
+
+test('duplicate beam alternatives from one OCR view do not count as independent confirmation', () => {
+  const selected = selectLivePlateReading([{
+    text: '53335EJ',
+    character_score: 0.92,
+    live_read_consensus: 0.99,
+    candidate_texts: [
+      { text: 'AFR420', character_score: 0.32 },
+      { text: 'AFR420', character_score: 0.30 }
+    ]
+  }]);
+  assert.equal(selected.text, 'AFR420');
+  assert.equal(selected.live_view_count, 1);
+  assert.equal(selected.verified, false);
+});
+
+test('candidate selection prefers a valid registration confirmed in independent image views', () => {
+  const selected = selectLivePlateReading([{
+    text: '53335EJ',
+    character_score: 0.92,
+    live_view_candidates: [
+      [{ text: 'AFR420', character_score: 0.32 }],
+      [{ text: 'AFR420', character_score: 0.36 }],
+      [{ text: '53335EJ', character_score: 0.92 }]
+    ]
+  }]);
+  assert.equal(selected.text, 'AFR420');
+  assert.equal(selected.live_view_count, 2);
+  assert.equal(selected.live_view_total, 2);
+  assert.equal(selected.verified, true);
 });

@@ -13,6 +13,13 @@ test('maps the manual guide to native camera pixels', () => {
   assert.deepEqual(bounds, { x: 192, y: 216, width: 1536, height: 648 });
 });
 
+test('a full-screen green guide keeps every camera pixel in the scan crop', () => {
+  assert.deepEqual(
+    getGuideCropBounds(1920, 1080, { left: 0, top: 0, right: 1, bottom: 1 }),
+    { x: 0, y: 0, width: 1920, height: 1080 }
+  );
+});
+
 test('expands a small detector box to a useful native-resolution crop', () => {
   const bounds = getDetectionCropBounds(
     1920, 1080,

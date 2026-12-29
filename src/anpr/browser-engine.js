@@ -15,7 +15,9 @@ import { deduplicatePlateResults } from './result-deduplication.js';
 import {
   LIVE_CAMERA_DETECTION_THRESHOLD,
   getLiveDetectionRegion,
-  mapLiveDetectionToFrame
+  mapLiveDetectionToFrame,
+  selectLivePlateReading,
+  isVerifiedLivePlateReading
 } from './live-capture.js';
 
 const BASE_URL = import.meta.env.BASE_URL || './';
@@ -45,7 +47,7 @@ function configureRuntime() {
   if (ortReady) return;
   ort.env.logLevel = 'error';
   ort.env.wasm.numThreads = 1;
-  ort.env.wasm.proxy = false;
+  ort.env.wasm.proxy = true;
 
   const wasmDirectory = new URL(BASE_URL + 'wasm/', window.location.href);
   ort.env.wasm.wasmPaths = {
@@ -246,10 +248,19 @@ async function getSession(url, label, onStatus) {
       enableCpuMemArena: true
     };
 
-    return ort.InferenceSession.create(new Uint8Array(bytes), {
+    const createOptions = {
       ...options,
       executionProviders: ['wasm']
-    });
+    };
+
+    try {
+      return await ort.InferenceSession.create(new Uint8Array(bytes), createOptions);
+    } catch (proxyError) {
+      if (!ort.env.wasm.proxy) throw proxyError;
+      console.warn('ONNX proxy worker is unavailable; falling back to the direct WASM runtime:', proxyError);
+      ort.env.wasm.proxy = false;
+      return ort.InferenceSession.create(new Uint8Array(bytes), createOptions);
+    }
   })();
   sessions.set(url, pending);
   try {
@@ -1104,7 +1115,18 @@ async function readPlateRobust(
 
   return {
     ...calibrated,
-    candidate_texts: candidateReadings
+    candidate_texts: candidateReadings,
+    ...(requireLiveAgreement ? {
+      live_view_candidates: readings.map((reading) => {
+        const candidates = Array.isArray(reading.candidate_texts) && reading.candidate_texts.length
+          ? reading.candidate_texts.slice(0, 16)
+          : [reading];
+        return candidates.map((candidate) => ({
+          text: candidate.text,
+          character_score: candidate.character_score
+        }));
+      })
+    } : {})
   };
 }
 
@@ -1242,18 +1264,21 @@ export async function detectBrowserPlateCandidates(image, onStatus = () => {}, t
 export async function detectLiveBrowserPlateCandidates(
   image,
   recoveryIndex = 0,
-  onStatus = () => {}
+  onStatus = () => {},
+  recoveryOnly = false
 ) {
   if (!image || !Number.isFinite(image.width) || !Number.isFinite(image.height) ||
       image.width < 64 || image.height < 32) {
     return [];
   }
 
-  const fullFrame = await detectPlatesSingle(
-    image,
-    onStatus,
-    LIVE_CAMERA_DETECTION_THRESHOLD
-  );
+  const fullFrame = recoveryOnly
+    ? []
+    : await detectPlatesSingle(
+        image,
+        onStatus,
+        LIVE_CAMERA_DETECTION_THRESHOLD
+      );
   const region = getLiveDetectionRegion(image.width, image.height, recoveryIndex);
   if (!region) return suppressDuplicateDetections(fullFrame);
 
@@ -1267,11 +1292,14 @@ export async function detectLiveBrowserPlateCandidates(
   }
 
   const mappedTileDetections = tileDetections
-    .map((candidate) => mapLiveDetectionToFrame(candidate, region))
+    .map((candidate) => {
+      const mapped = mapLiveDetectionToFrame(candidate, region);
+      return mapped ? { ...mapped, recovery_region_index: recoveryIndex } : null;
+    })
     .filter(Boolean);
 
   const combined = [...fullFrame, ...mappedTileDetections];
-  if (!combined.length) {
+  if (!combined.length && !recoveryOnly) {
     const enhancedFrame = enhancedCanvas(image);
     const enhancedDetections = await detectPlatesSingle(enhancedFrame, onStatus, 0.22);
     combined.push(...enhancedDetections.map((candidate) => ({
@@ -1281,6 +1309,244 @@ export async function detectLiveBrowserPlateCandidates(
   }
 
   return suppressDuplicateDetections(combined);
+}
+
+function extractDominantLiveTextBand(source) {
+  if (!source?.width || !source?.height || source.width < 96 || source.height < 32) return null;
+
+  const pixels = pixelsOf(source).data;
+  const width = source.width;
+  const height = source.height;
+  const rowCounts = new Uint32Array(height);
+  const rowLeft = new Int32Array(height).fill(width);
+  const rowRight = new Int32Array(height).fill(-1);
+  const xStart = Math.floor(width * 0.02);
+  const xEnd = Math.ceil(width * 0.98);
+  const yStart = Math.floor(height * 0.07);
+  const yEnd = Math.ceil(height * 0.94);
+  const threshold = 112;
+
+  for (let y = yStart; y < yEnd; y += 1) {
+    let count = 0;
+    let left = width;
+    let right = -1;
+
+    for (let x = xStart; x < xEnd; x += 1) {
+      const offset = (y * width + x) * 4;
+      const red = pixels[offset];
+      const green = pixels[offset + 1];
+      const blue = pixels[offset + 2];
+      const luminance = red * 0.299 + green * 0.587 + blue * 0.114;
+      if (luminance < threshold) {
+        count += 1;
+        left = Math.min(left, x);
+        right = Math.max(right, x);
+      }
+    }
+
+    rowCounts[y] = count;
+    rowLeft[y] = left;
+    rowRight[y] = right;
+  }
+
+  const activeThreshold = Math.max(2, Math.round(width * 0.006));
+  const mergeGap = Math.max(2, Math.round(height * 0.025));
+  const runs = [];
+  let start = -1;
+  let lastActive = -1;
+
+  for (let y = yStart; y < yEnd; y += 1) {
+    if (rowCounts[y] >= activeThreshold) {
+      if (start < 0) start = y;
+      lastActive = y;
+    } else if (start >= 0 && y - lastActive > mergeGap) {
+      runs.push({ top: start, bottom: lastActive });
+      start = -1;
+      lastActive = -1;
+    }
+  }
+  if (start >= 0) runs.push({ top: start, bottom: lastActive });
+
+  const ranked = runs
+    .map((run) => {
+      let total = 0;
+      let left = width;
+      let right = -1;
+      for (let y = run.top; y <= run.bottom; y += 1) {
+        total += rowCounts[y];
+        if (rowCounts[y] >= activeThreshold) {
+          left = Math.min(left, rowLeft[y]);
+          right = Math.max(right, rowRight[y]);
+        }
+      }
+      const bandHeight = run.bottom - run.top + 1;
+      const span = right >= left ? right - left + 1 : 0;
+      return {
+        ...run,
+        bandHeight,
+        total,
+        span,
+        score: span * Math.sqrt(Math.max(1, total))
+      };
+    })
+    .filter((run) =>
+      run.bandHeight >= Math.max(5, Math.round(height * 0.045)) &&
+      run.bandHeight <= height * 0.58 &&
+      run.span >= width * 0.14
+    )
+    .sort((a, b) => b.score - a.score);
+
+  const selected = ranked[0];
+  if (!selected || selected.bandHeight >= height * 0.72) return null;
+
+  const verticalPadding = Math.max(
+    8,
+    Math.ceil(selected.bandHeight * 0.58),
+    Math.ceil(height * 0.12)
+  );
+  const top = Math.max(0, selected.top - verticalPadding);
+  const bottom = Math.min(height, selected.bottom + verticalPadding + 1);
+  if (bottom - top < 32 || bottom - top >= height * 0.92) return null;
+
+  return cropCanvas(source, {
+    x1: 0,
+    y1: top,
+    x2: width,
+    y2: bottom
+  });
+}
+
+export async function recognizeLivePlateCandidate(image, detection, onStatus = () => {}) {
+  if (!image || !Number.isFinite(image.width) || !Number.isFinite(image.height) ||
+      image.width < 96 || image.height < 32 || !detection?.box) {
+    return {
+      text: '',
+      character_score: null,
+      live_read_consensus: 0,
+      verified: false
+    };
+  }
+
+  if (image.width * image.height > MAX_IMAGE_PIXELS) {
+    throw new Error('The live camera frame exceeds the safe processing size.');
+  }
+
+  const expandedBox = expandPlateBox(detection.box, image.width, image.height);
+  const originalCrop = cropCanvas(image, expandedBox);
+  if (!originalCrop) {
+    return {
+      text: '',
+      character_score: null,
+      live_read_consensus: 0,
+      verified: false
+    };
+  }
+
+  onStatus?.('Reading the plate inside the green frame…');
+  const config = await loadPlateConfig(onStatus);
+  let surfaceGeometry = null;
+  let alignedCrop = null;
+
+  try {
+    surfaceGeometry = estimatePlateSurfaceGeometry(
+      pixelsOf(image).data,
+      image.width,
+      image.height,
+      detection.box
+    );
+    if (surfaceGeometry) {
+      alignedCrop = cropAffine(
+        image,
+        surfaceGeometry.topLeft,
+        surfaceGeometry.topRight,
+        surfaceGeometry.bottomLeft,
+        Math.max(320, Math.min(1400, surfaceGeometry.width)),
+        Math.max(64, Math.min(420, surfaceGeometry.height))
+      );
+    }
+  } catch (error) {
+    console.warn('Live plate surface alignment was unavailable:', error);
+  }
+
+  const primaryCrop = alignedCrop || originalCrop;
+  async function evaluateCrop(crop, validateAlignment = false, statusMessage = null) {
+    if (!crop) return null;
+    if (statusMessage) onStatus?.(statusMessage);
+    const reading = await readPlateRobust(
+      crop,
+      config,
+      onStatus,
+      validateAlignment,
+      true
+    );
+    const selected = selectLivePlateReading([reading]);
+    return { reading, selected, crop };
+  }
+
+  let best = await evaluateCrop(primaryCrop, Boolean(alignedCrop));
+
+  if (!best?.selected?.verified || Number(best.selected.character_score) < 0.28) {
+    const textBand = extractDominantLiveTextBand(primaryCrop);
+    if (textBand && textBand.height < primaryCrop.height * 0.86) {
+      const bandResult = await evaluateCrop(
+        textBand,
+        false,
+        'Separating the main plate characters from secondary plate text…'
+      );
+      if (bandResult) {
+        const currentVerified = Boolean(best?.selected?.verified);
+        const nextVerified = Boolean(bandResult.selected?.verified);
+        const currentScore = Number(best?.selected?.character_score) || 0;
+        const nextScore = Number(bandResult.selected?.character_score) || 0;
+        if (
+          nextVerified && !currentVerified ||
+          nextVerified === currentVerified && nextScore > currentScore
+        ) {
+          best = bandResult;
+        }
+      }
+    }
+  }
+
+  if (!best?.selected?.verified || Number(best.selected.character_score) < 0.28) {
+    const recoveryBox = alignedCrop
+      ? expandedBox
+      : expandPartialPlateBox(detection.box, image.width, image.height);
+    const recoveryCrop = alignedCrop ? originalCrop : cropCanvas(image, recoveryBox);
+    if (recoveryCrop &&
+        (recoveryCrop.width !== primaryCrop.width || recoveryCrop.height !== primaryCrop.height)) {
+      const recoveryResult = await evaluateCrop(
+        recoveryCrop,
+        false,
+        'Checking a wider live plate crop…'
+      );
+      if (recoveryResult) {
+        const currentVerified = Boolean(best?.selected?.verified);
+        const nextVerified = Boolean(recoveryResult.selected?.verified);
+        const currentScore = Number(best?.selected?.character_score) || 0;
+        const nextScore = Number(recoveryResult.selected?.character_score) || 0;
+        if (
+          nextVerified && !currentVerified ||
+          nextVerified === currentVerified && nextScore > currentScore
+        ) {
+          best = recoveryResult;
+        }
+      }
+    }
+  }
+
+  const selected = best?.selected || selectLivePlateReading([]);
+  const chosenReading = best?.reading;
+  return {
+    ...selected,
+    box: surfaceGeometry?.box || expandedBox,
+    detection_score: Number(detection.detection_score) || 0,
+    candidate_source: 'live-camera-verified',
+    alignment_angle: surfaceGeometry?.angleDegrees ?? null,
+    candidate_texts: chosenReading?.candidate_texts || [],
+    verified: isVerifiedLivePlateReading(selected),
+    human_verification_required: true
+  };
 }
 
 export async function readDetectedPlateCrop(image, onStatus = () => {}) {

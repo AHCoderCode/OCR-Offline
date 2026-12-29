@@ -527,16 +527,12 @@ body { background: #050505; }
 }
 .camera-guide {
   position: absolute;
-  inset: 13% 7%;
-  background:
-    linear-gradient(var(--green), var(--green)) left top / 31px 3px no-repeat,
-    linear-gradient(var(--green), var(--green)) left top / 3px 31px no-repeat,
-    linear-gradient(var(--green), var(--green)) right top / 31px 3px no-repeat,
-    linear-gradient(var(--green), var(--green)) right top / 3px 31px no-repeat,
-    linear-gradient(var(--green), var(--green)) left bottom / 31px 3px no-repeat,
-    linear-gradient(var(--green), var(--green)) left bottom / 3px 31px no-repeat,
-    linear-gradient(var(--green), var(--green)) right bottom / 31px 3px no-repeat,
-    linear-gradient(var(--green), var(--green)) right bottom / 3px 31px no-repeat;
+  inset: 0;
+  box-sizing: border-box;
+  border: 3px solid var(--green);
+  border-radius: 0;
+  background: transparent;
+  box-shadow: inset 0 0 0 1px rgba(41, 217, 120, .2);
   filter: drop-shadow(0 0 3px rgba(41, 217, 120, .6));
   pointer-events: none;
 }
@@ -598,10 +594,12 @@ body { background: #050505; }
 .camera-guide {
   position: absolute;
   inset: auto;
-  border: 1px solid rgba(41, 217, 120, .28);
+  box-sizing: border-box;
+  border: 3px solid var(--green);
+  border-radius: 0;
   background: transparent;
   filter: drop-shadow(0 0 3px rgba(41, 217, 120, .65));
-  touch-action: none;
+  pointer-events: none;
 }
 .camera-handle {
   position: absolute;
@@ -818,8 +816,10 @@ body.native-camera-active #cameraVideo {
 
 body.native-camera-active #cameraGuide {
   z-index: 1 !important;
+  inset: 0 !important;
+  box-sizing: border-box !important;
   border: 3px solid var(--green) !important;
-  border-radius: 16px !important;
+  border-radius: 0 !important;
   background: transparent !important;
   box-shadow:
     inset 0 0 0 1px rgba(41, 217, 120, .32),
@@ -856,9 +856,5 @@ body.native-camera-active .camera-capture {
 }
 
 body.native-camera-active .camera-handle {
-  pointer-events: auto !important;
-  width: 30px !important;
-  height: 30px !important;
+  display: none !important;
 }
-body.native-camera-active .camera-handle::before { width: 30px !important; }
-body.native-camera-active .camera-handle::after { height: 30px !important; }
